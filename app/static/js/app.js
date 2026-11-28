@@ -1270,7 +1270,7 @@ function renderForecastKPIs() {
   if (deltaEl) {
     const diff = (sum.projected_cash_on_hand || 0) - (sum.starting_cash || 0);
     const sign = diff >= 0 ? "+" : "";
-    deltaEl.textContent = `${sign}${formatCurrency(diff)} vs base`;
+    deltaEl.textContent = `${sign}${formatCurrency(diff)} vs ${formatDate(sum.start_date)}`;
     deltaEl.className = `text-[11px] font-mono ${diff >= 0 ? "text-emerald-400/90" : "text-rose-400/90"}`;
   }
 
@@ -1285,11 +1285,13 @@ function renderForecastKPIs() {
 
   // Net Flow & Inflow/Outflow Bar
   const netEl = document.getElementById("stat-net-flow");
-  netEl.textContent = formatCurrency(sum.net_cash_flow);
+  const netSign = sum.net_cash_flow > 0 ? "+" : "";
+  netEl.textContent = `${netSign}${formatCurrency(sum.net_cash_flow)}`;
   netEl.className = `text-2xl font-extrabold font-mono tracking-tight ${sum.net_cash_flow >= 0 ? "text-emerald-400" : "text-rose-400"}`;
   document.getElementById("stat-inflows").textContent = `+${formatCurrency(sum.total_inflows)}`;
   document.getElementById("stat-outflows").textContent = `-${formatCurrency(sum.total_outflows)}`;
-  document.getElementById("stat-tx-count").textContent = `${forecastData.daily_timeline.reduce((acc, d) => acc + d.transaction_count, 0)} pending events`;
+  const windowEventCount = forecastData.daily_timeline.slice(1).reduce((acc, d) => acc + d.transaction_count, 0);
+  document.getElementById("stat-tx-count").textContent = `${windowEventCount} pending events`;
 
   const barIn = document.getElementById("stat-flow-bar-in");
   const barOut = document.getElementById("stat-flow-bar-out");

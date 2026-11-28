@@ -290,8 +290,11 @@ def calculate_cash_projection(
         events_by_date.setdefault(d, []).append(ev)
 
     # 4. Build daily timeline from start_d to target_d
+    # From Date (start_d) acts as the end-of-day starting anchor (including start_d's own transactions),
+    # so Net Window Flow measures the exact cash change from start_d (EOD) -> target_d (EOD).
     timeline: List[Dict[str, Any]] = []
     current_running_cash = starting_cash
+    anchor_starting_cash = starting_cash
     cur_date = start_d
 
     total_inflows = 0.0
@@ -309,12 +312,17 @@ def calculate_cash_projection(
         day_net = sum(t["transaction_amount"] for t in txs_today)
 
         current_running_cash = round(current_running_cash + day_net, 2)
-        total_inflows += day_inflows
-        total_outflows += day_outflows
 
-        if current_running_cash < min_cash_balance:
+        if cur_date == start_d:
+            anchor_starting_cash = current_running_cash
             min_cash_balance = current_running_cash
             min_cash_date = d_str
+        else:
+            total_inflows += day_inflows
+            total_outflows += day_outflows
+            if current_running_cash < min_cash_balance:
+                min_cash_balance = current_running_cash
+                min_cash_date = d_str
 
         timeline.append({
             "date": d_str,
@@ -328,6 +336,7 @@ def calculate_cash_projection(
 
         cur_date += timedelta(days=1)
 
+    starting_cash = anchor_starting_cash
     projected_final_cash = current_running_cash
     net_cash_flow = round(total_inflows - total_outflows, 2)
 
