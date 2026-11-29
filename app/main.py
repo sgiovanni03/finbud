@@ -979,3 +979,48 @@ def api_download_template():
         headers={"Content-Disposition": "attachment; filename=finbud_template.xlsx"}
     )
 
+
+# --- AI Financial Assistant (Read-Only, Tenant-Isolated) ---
+
+class AssistantChatRequest(BaseModel):
+    message: str
+    history: Optional[List[Dict[str, str]]] = None
+    start_date: Optional[str] = None
+    target_date: Optional[str] = None
+    include_recurring: bool = True
+
+
+@app.get("/api/assistant/status")
+def api_assistant_status():
+    from app.assistant import is_assistant_configured, DEFAULT_GEMINI_MODEL
+    return {
+        "configured": is_assistant_configured(),
+        "model": DEFAULT_GEMINI_MODEL,
+    }
+
+
+@app.post("/api/assistant/chat")
+def api_assistant_chat(req: AssistantChatRequest, request: Request):
+    from app.assistant import ask_finbud_assistant, check_rate_limit
+    user = getattr(request.state, "user", None)
+    user_key = f"uid:{user.get('uid')}" if user else f"ip:{request.client.host if request.client else 'local'}"
+    retry_after = check_rate_limit(user_key)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit reached. Please wait {retry_after}s before sending another question.",
+        )
+    try:
+        return ask_finbud_assistant(
+            message=req.message,
+            history=req.history,
+            start_date=req.start_date,
+            target_date=req.target_date,
+            include_recurring=req.include_recurring,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+

@@ -3501,6 +3501,7 @@ function closeCommandPalette() {
 function buildCommandPaletteCatalog(query) {
   const q = (query || "").trim().toLowerCase();
   const baseActions = [
+    { category: "AI Assistant", icon: "sparkles", label: "Ask FinBud AI Assistant", hint: "Analyze cash flow & bills", run: () => openAiAssistant() },
     { category: "Actions", icon: "plus-circle", label: "New Transaction Entry", hint: "Add income or expense", run: () => openModal('modal-add-transaction') },
     { category: "Actions", icon: "folder-plus", label: "Create New Account", hint: "Auto-numbered chart of accounts", run: () => openAddAccountModalFromContext('accounts') },
     { category: "Actions", icon: "repeat", label: "New Recurring Schedule", hint: "Paychecks, bills, subscriptions", run: () => openModal('modal-add-recurring') },
@@ -3628,6 +3629,145 @@ document.addEventListener("keydown", (e) => {
     }
   } else if (e.key === "Escape") {
     closeCommandPalette();
+    closeAiAssistant();
   }
 });
+
+// --- FinBud AI Assistant (Read-Only, Vault-Scoped) ---
+let aiChatHistory = [];
+let aiIsSending = false;
+
+function openAiAssistant() {
+  const modal = document.getElementById("modal-ai-assistant");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  lucide.createIcons();
+  setTimeout(() => {
+    document.getElementById("ai-chat-input")?.focus();
+  }, 50);
+}
+
+function closeAiAssistant() {
+  document.getElementById("modal-ai-assistant")?.classList.add("hidden");
+}
+
+function clearAiChat() {
+  aiChatHistory = [];
+  const box = document.getElementById("ai-chat-messages");
+  if (!box) return;
+  box.innerHTML = `
+    <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 text-slate-200 space-y-2.5">
+      <div class="flex items-center space-x-2 text-emerald-300 font-semibold">
+        <i data-lucide="shield-check" class="w-4 h-4"></i>
+        <span>Connected to your current forecast window</span>
+      </div>
+      <p class="text-slate-300 leading-relaxed">
+        Ask me anything about your projected cash, upcoming bills, lowest cash dip, recurring expenses, or whether you can afford a purchase.
+      </p>
+      <div class="flex flex-wrap gap-1.5 pt-1">
+        <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Why does my cash dip to its lowest point?</button>
+        <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Can I afford a $1,000 expense this week?</button>
+        <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Summarize my upcoming bills (30 days)</button>
+        <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Break down my monthly recurring rules</button>
+      </div>
+    </div>
+  `;
+  lucide.createIcons();
+}
+
+function formatAiMarkdown(raw) {
+  let s = escapeHtml(raw || "");
+  s = s.replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
+  s = s.replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-slate-950 text-emerald-300 font-mono text-[11px]">$1</code>');
+  s = s.replace(/(^|\n)[\-\*]\s+(.+)/g, '$1<div class="flex items-start space-x-1.5 pl-1"><span class="text-emerald-400">•</span><span>$2</span></div>');
+  s = s.replace(/\n/g, '<br>');
+  return s;
+}
+
+function appendAiBubble(role, htmlContent, id = "") {
+  const box = document.getElementById("ai-chat-messages");
+  if (!box) return;
+  const wrap = document.createElement("div");
+  if (id) wrap.id = id;
+  if (role === "user") {
+    wrap.className = "flex justify-end";
+    wrap.innerHTML = `<div class="max-w-[85%] px-3.5 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500/20 border border-emerald-500/35 text-slate-100 leading-relaxed">${htmlContent}</div>`;
+  } else if (role === "error") {
+    wrap.className = "flex justify-start";
+    wrap.innerHTML = `<div class="max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-rose-500/10 border border-rose-500/30 text-rose-300 leading-relaxed">${htmlContent}</div>`;
+  } else {
+    wrap.className = "flex justify-start";
+    wrap.innerHTML = `<div class="max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-slate-900/95 border border-slate-800 text-slate-200 leading-relaxed space-y-1">${htmlContent}</div>`;
+  }
+  box.appendChild(wrap);
+  box.scrollTop = box.scrollHeight;
+}
+
+function sendAiPromptChip(promptText) {
+  const input = document.getElementById("ai-chat-input");
+  if (!input) return;
+  input.value = promptText.trim();
+  submitAiChat();
+}
+
+async function submitAiChat(e) {
+  if (e) e.preventDefault();
+  if (aiIsSending) return;
+
+  const input = document.getElementById("ai-chat-input");
+  const sendBtn = document.getElementById("ai-chat-send-btn");
+  const msg = (input?.value || "").trim();
+  if (!msg) return;
+
+  input.value = "";
+  appendAiBubble("user", escapeHtml(msg));
+  aiIsSending = true;
+  if (sendBtn) sendBtn.disabled = true;
+
+  const typingId = "ai-typing-indicator";
+  appendAiBubble(
+    "assistant",
+    `<span class="inline-flex items-center space-x-1.5 text-emerald-300"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span><span>Analyzing your vault...</span></span>`,
+    typingId
+  );
+
+  try {
+    const startInput = document.getElementById("forecast-start-date");
+    const startDate = (typeof isForecastStartCustom !== "undefined" && isForecastStartCustom && startInput) ? startInput.value : "";
+    const targetDate = document.getElementById("forecast-target-date")?.value || "";
+    const includeRecurring = document.getElementById("forecast-include-recurring")?.checked ?? true;
+
+    const res = await fetch("/api/assistant/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: msg,
+        history: aiChatHistory.slice(-6),
+        start_date: startDate || null,
+        target_date: targetDate || null,
+        include_recurring: includeRecurring
+      })
+    });
+
+    const data = await res.json();
+    document.getElementById(typingId)?.remove();
+
+    if (!res.ok) {
+      appendAiBubble("error", escapeHtml(data.detail || "Unable to get a response."));
+      return;
+    }
+
+    aiChatHistory.push({ role: "user", content: msg });
+    aiChatHistory.push({ role: "assistant", content: data.reply });
+    appendAiBubble("assistant", formatAiMarkdown(data.reply));
+  } catch (err) {
+    document.getElementById(typingId)?.remove();
+    appendAiBubble("error", escapeHtml(err.message || "Network error contacting FinBud AI."));
+  } finally {
+    aiIsSending = false;
+    if (sendBtn) sendBtn.disabled = false;
+    input?.focus();
+  }
+}
+
 

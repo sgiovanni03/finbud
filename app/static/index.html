@@ -449,6 +449,12 @@
 
         <!-- Right Quick Actions & Mobile Controls -->
         <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+          <!-- AI Assistant Trigger -->
+          <button id="btn-open-ai-assistant" onclick="openAiAssistant()" class="flex items-center space-x-1.5 bg-gradient-to-r from-emerald-500/15 to-teal-500/15 hover:from-emerald-500/25 hover:to-teal-500/25 border border-emerald-500/40 text-emerald-300 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 shadow-sm" title="Ask FinBud AI Assistant">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-emerald-400"></i>
+            <span class="hidden sm:inline">Ask AI</span>
+          </button>
+
           <!-- Command Palette Pill (Mobile/Tablet & Desktop Quick Access) -->
           <button onclick="openCommandPalette()" class="flex items-center space-x-1.5 bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 px-2.5 py-1.5 rounded-xl text-xs transition" title="Open Command Palette (Ctrl+K)">
             <i data-lucide="search" class="w-3.5 h-3.5 text-emerald-400"></i>
@@ -1674,6 +1680,10 @@
 
       <!-- 4. Quick Mobile Actions Grid -->
       <div class="grid grid-cols-2 gap-2 text-xs">
+        <button onclick="closeMobileDrawer(); openAiAssistant()" class="col-span-2 flex items-center justify-center space-x-2 p-3 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-500/40 text-emerald-300 font-bold transition">
+          <i data-lucide="sparkles" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+          <span>Ask FinBud AI Assistant</span>
+        </button>
         <button onclick="closeMobileDrawer(); openAddAccountModalFromContext('accounts')" class="flex items-center space-x-2 p-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 font-semibold transition">
           <i data-lucide="folder-plus" class="w-4 h-4 text-emerald-400 shrink-0"></i>
           <span>New Account</span>
@@ -1691,6 +1701,65 @@
           <span>Recalculate</span>
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== AI ASSISTANT SLIDE-OVER PANEL ==================== -->
+  <div id="modal-ai-assistant" onclick="if(event.target===this) closeAiAssistant()" class="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-end sm:items-stretch justify-end hidden">
+    <div class="glass-card w-full sm:max-w-md h-[88dvh] sm:h-full rounded-t-3xl sm:rounded-none sm:rounded-l-3xl border-t sm:border-t-0 sm:border-l border-slate-700/80 shadow-2xl flex flex-col overflow-hidden view-animate">
+      <!-- Header -->
+      <div class="px-5 py-4 border-b border-slate-800/80 flex items-center justify-between bg-slate-950/60 shrink-0">
+        <div class="flex items-center space-x-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-slate-950 shadow-lg shadow-emerald-500/20">
+            <i data-lucide="sparkles" class="w-4 h-4 stroke-[2.5]"></i>
+          </div>
+          <div>
+            <div class="flex items-center space-x-2">
+              <h3 class="text-sm font-extrabold text-white">FinBud AI</h3>
+              <span class="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Read-Only</span>
+            </div>
+            <p class="text-[11px] text-slate-400">Scoped strictly to your isolated vault</p>
+          </div>
+        </div>
+        <div class="flex items-center space-x-1.5">
+          <button type="button" onclick="clearAiChat()" class="p-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition" title="Clear conversation">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          </button>
+          <button type="button" onclick="closeAiAssistant()" class="p-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition" title="Close">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Messages Area -->
+      <div id="ai-chat-messages" class="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar text-xs">
+        <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 text-slate-200 space-y-2.5">
+          <div class="flex items-center space-x-2 text-emerald-300 font-semibold">
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
+            <span>Connected to your current forecast window</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed">
+            Ask me anything about your projected cash, upcoming bills, lowest cash dip, recurring expenses, or whether you can afford a purchase.
+          </p>
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Why does my cash dip to its lowest point?</button>
+            <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Can I afford a $1,000 expense this week?</button>
+            <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Summarize my upcoming bills (30 days)</button>
+            <button type="button" onclick="sendAiPromptChip(this.textContent)" class="text-left px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/40 text-[11px] text-slate-300 hover:text-emerald-200 transition">Break down my monthly recurring rules</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Input Bar -->
+      <form onsubmit="submitAiChat(event)" class="p-3.5 border-t border-slate-800/80 bg-slate-950/80 shrink-0" style="padding-bottom: calc(0.875rem + env(safe-area-inset-bottom, 0px));">
+        <div class="flex items-center space-x-2">
+          <input type="text" id="ai-chat-input" maxlength="1000" placeholder="Ask about your cash flow, bills, or runway..." class="flex-1 bg-slate-900 border border-slate-700/90 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none transition">
+          <button type="submit" id="ai-chat-send-btn" class="px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-md transition active:scale-95 flex items-center space-x-1 shrink-0">
+            <i data-lucide="send" class="w-3.5 h-3.5"></i>
+            <span>Ask</span>
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -2014,6 +2083,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261128_netflow1"></script>
+  <script src="/static/js/app.js?v=20261128_ai1"></script>
 </body>
 </html>
