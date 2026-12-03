@@ -2275,6 +2275,22 @@
         </div>
       </div>
 
+      <!-- Post-Promo Minimum Payment Adjustment -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs rounded-2xl bg-slate-950/60 border border-slate-800 p-3.5">
+        <div>
+          <label class="block text-slate-300 font-semibold mb-1">When Promo Expires: Min Payment</label>
+          <select id="debt-form-post-min-mode" onchange="onDebtPostMinModeChange()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
+            <option value="auto_issuer">Auto-Adjust (1% Principal + Monthly Interest)</option>
+            <option value="fixed">Custom Post-Promo Minimum ($/mo)</option>
+            <option value="none">Keep Fixed at Current Minimum</option>
+          </select>
+        </div>
+        <div id="debt-post-min-fixed-wrap" class="hidden">
+          <label class="block text-slate-300 font-semibold mb-1">Post-Promo Min Payment ($/mo)</label>
+          <input type="number" step="0.01" id="debt-form-post-min-pay" placeholder="0.00" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none">
+        </div>
+      </div>
+
       <!-- Flexible Promotional Balances Section -->
       <div class="rounded-2xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-2.5 text-xs">
         <div class="flex items-center justify-between">
@@ -2374,6 +2390,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261202_debt1"></script>
+  <script src="/static/js/app.js?v=20261202_debt2"></script>
 </body>
 </html>

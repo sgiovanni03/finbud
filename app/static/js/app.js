@@ -3972,6 +3972,17 @@ function addPromoTrancheRow(tr = null) {
   list.appendChild(row);
 }
 
+function onDebtPostMinModeChange() {
+  const mode = document.getElementById("debt-form-post-min-mode")?.value || "auto_issuer";
+  const wrap = document.getElementById("debt-post-min-fixed-wrap");
+  if (!wrap) return;
+  if (mode === "fixed") {
+    wrap.classList.remove("hidden");
+  } else {
+    wrap.classList.add("hidden");
+  }
+}
+
 function openDebtModalForAccount(accountId) {
   openDebtModal(null, false, accountId);
 }
@@ -4003,6 +4014,9 @@ function openDebtModal(profileId = null, focusUpload = false, preselectAccId = n
       document.getElementById("debt-form-extra-pay").value = Number(p.extra_payment || 0).toFixed(2);
       document.getElementById("debt-form-start-date").value = p.start_date || defaultDate;
       document.getElementById("debt-form-strategy").value = p.allocation_strategy || "highest_apr_first";
+      document.getElementById("debt-form-post-min-mode").value = p.post_promo_min_mode || "auto_issuer";
+      document.getElementById("debt-form-post-min-pay").value = Number(p.post_promo_minimum_payment || 0).toFixed(2);
+      onDebtPostMinModeChange();
       document.getElementById("debt-form-auto-recurring").checked = p.auto_create_recurring !== false;
       (p.promo_tranches || []).forEach(tr => addPromoTrancheRow(tr));
     }
@@ -4015,6 +4029,9 @@ function openDebtModal(profileId = null, focusUpload = false, preselectAccId = n
     document.getElementById("debt-form-extra-pay").value = "0.00";
     document.getElementById("debt-form-start-date").value = defaultDate;
     document.getElementById("debt-form-strategy").value = "highest_apr_first";
+    document.getElementById("debt-form-post-min-mode").value = "auto_issuer";
+    document.getElementById("debt-form-post-min-pay").value = "";
+    onDebtPostMinModeChange();
     document.getElementById("debt-form-auto-recurring").checked = true;
   }
 
@@ -4104,6 +4121,8 @@ async function submitDebtProfileForm() {
     const extraPayment = parseFloat(document.getElementById("debt-form-extra-pay").value) || 0;
     const startDate = document.getElementById("debt-form-start-date").value;
     const strategy = document.getElementById("debt-form-strategy").value;
+    const postMinMode = document.getElementById("debt-form-post-min-mode")?.value || "auto_issuer";
+    const postMinPay = parseFloat(document.getElementById("debt-form-post-min-pay")?.value) || 0;
     const autoRecurring = document.getElementById("debt-form-auto-recurring").checked;
 
     if (!accountId || isNaN(totalBalance) || isNaN(minPayment) || !startDate) {
@@ -4136,6 +4155,8 @@ async function submitDebtProfileForm() {
         start_date: startDate,
         allocation_strategy: strategy,
         promo_tranches: promoTranches,
+        post_promo_min_mode: postMinMode,
+        post_promo_minimum_payment: postMinPay,
         auto_create_recurring: autoRecurring
       })
     });

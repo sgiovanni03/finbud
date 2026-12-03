@@ -30,18 +30,25 @@ def compute_amortization_schedule(
     promo_tranches: Optional[List[Dict[str, Any]]] = None,
     allocation_strategy: str = "highest_apr_first",
     extra_payment: float = 0.0,
+    post_promo_min_mode: str = "auto_issuer",
+    post_promo_minimum_payment: float = 0.0,
 ) -> Dict[str, Any]:
     """
     Computes a month-by-month amortization schedule supporting:
       - Standard APR balance
       - Multiple promotional APR tranches (each with its own balance, APR, expiration date, and post-promo APR)
       - Flexible payment allocation ('highest_apr_first' CARD-Act style vs 'promo_first')
+      - Post-promo minimum payment adjustment ('auto_issuer' = max(min, 1% bal + interest), 'fixed', or 'none')
       - Optional extra monthly payment simulation
     """
     total_bal = max(0.0, round(float(total_balance or 0.0), 2))
     std_apr = max(0.0, float(standard_apr or 0.0))
     min_pay = max(0.0, round(float(minimum_payment or 0.0), 2))
     extra_pay = max(0.0, round(float(extra_payment or 0.0), 2))
+    fixed_post_min = max(0.0, round(float(post_promo_minimum_payment or 0.0), 2))
+    post_mode = (post_promo_min_mode or "auto_issuer").strip().lower()
+    if post_mode not in ("auto_issuer", "fixed", "none"):
+        post_mode = "auto_issuer"
     monthly_budget = round(min_pay + extra_pay, 2)
 
     try:
@@ -95,6 +102,8 @@ def compute_amortization_schedule(
             "total_interest": 0.0,
             "total_paid": 0.0,
             "never_pays_off": False,
+            "post_promo_transition_date": None,
+            "post_promo_min_payment_peak": min_pay,
             "schedule": [],
         }
 
@@ -105,6 +114,8 @@ def compute_amortization_schedule(
             "total_interest": 0.0,
             "total_paid": 0.0,
             "never_pays_off": True,
+            "post_promo_transition_date": None,
+            "post_promo_min_payment_peak": min_pay,
             "schedule": [],
         }
 
@@ -113,11 +124,15 @@ def compute_amortization_schedule(
     total_amount_paid = 0.0
     never_pays_off = False
     payoff_date_str: Optional[str] = None
+    any_promo_expired = False
+    post_promo_transition_date: Optional[str] = None
+    post_promo_min_peak = min_pay
 
     for month_idx in range(MAX_AMORTIZATION_MONTHS):
         pay_date = _add_months(start_d, month_idx, pref_day)
         pay_date_str = pay_date.strftime("%Y-%m-%d")
         notes: List[str] = []
+        just_expired_this_month = False
 
         # 1. Check promo expirations on or before this payment date
         for b in buckets:
@@ -125,6 +140,8 @@ def compute_amortization_schedule(
                 if pay_date_str >= b["expires_on"]:
                     b["expired"] = True
                     b["apr"] = b["post_promo_apr"]
+                    any_promo_expired = True
+                    just_expired_this_month = True
                     notes.append(f"Promo '{b['label']}' expired -> {b['apr']:.2f}% APR")
 
         # 2. Accrue monthly interest on every active bucket
@@ -140,7 +157,26 @@ def compute_amortization_schedule(
 
         total_principal_before = round(sum(b["balance"] for b in buckets), 2)
         total_due = round(total_principal_before + month_interest_total, 2)
-        payment = min(monthly_budget, total_due)
+
+        # 2b. Adjust minimum payment if a promo has expired
+        effective_min_pay = min_pay
+        if any_promo_expired:
+            if post_mode == "fixed" and fixed_post_min > 0:
+                effective_min_pay = max(min_pay, fixed_post_min)
+            elif post_mode == "auto_issuer":
+                # Standard issuer minimum formula: 1% of principal + monthly interest (floored at original min_pay)
+                issuer_calc = round((total_principal_before * 0.01) + month_interest_total, 2)
+                effective_min_pay = max(min_pay, issuer_calc)
+
+        if effective_min_pay > post_promo_min_peak:
+            post_promo_min_peak = effective_min_pay
+        if just_expired_this_month and effective_min_pay > min_pay:
+            if post_promo_transition_date is None:
+                post_promo_transition_date = pay_date_str
+            notes.append(f"Min payment adjusted to ${effective_min_pay:,.2f}/mo")
+
+        effective_budget = round(effective_min_pay + extra_pay, 2)
+        payment = min(effective_budget, total_due)
 
         # 3. Apply payment to accrued interest first, then principal
         remaining_payment = payment
@@ -223,6 +259,8 @@ def compute_amortization_schedule(
         "total_interest": round(total_interest_paid, 2),
         "total_paid": round(total_amount_paid, 2),
         "never_pays_off": never_pays_off,
+        "post_promo_transition_date": post_promo_transition_date,
+        "post_promo_min_payment_peak": round(post_promo_min_peak, 2),
         "schedule": schedule,
     }
 

@@ -1049,6 +1049,8 @@ class DebtProfileUpsertRequest(BaseModel):
     payment_day: Optional[int] = None
     allocation_strategy: str = "highest_apr_first"
     promo_tranches: List[PromoTrancheItem] = []
+    post_promo_min_mode: str = "auto_issuer"
+    post_promo_minimum_payment: float = 0.0
     auto_create_recurring: bool = True
     notes: Optional[str] = ""
 
@@ -1088,6 +1090,8 @@ def api_get_debt_schedule(profile_id: int, extra_payment: Optional[float] = Quer
         promo_tranches=profile.get("promo_tranches") or [],
         allocation_strategy=profile.get("allocation_strategy") or "highest_apr_first",
         extra_payment=sim_extra,
+        post_promo_min_mode=profile.get("post_promo_min_mode") or "auto_issuer",
+        post_promo_minimum_payment=float(profile.get("post_promo_minimum_payment") or 0.0),
     )
     return {
         "profile": profile,
