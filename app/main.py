@@ -1051,6 +1051,7 @@ class DebtProfileUpsertRequest(BaseModel):
     promo_tranches: List[PromoTrancheItem] = []
     post_promo_min_mode: str = "auto_issuer"
     post_promo_minimum_payment: float = 0.0
+    pay_promo_on_time: bool = False
     auto_create_recurring: bool = True
     notes: Optional[str] = ""
 
@@ -1092,6 +1093,7 @@ def api_get_debt_schedule(profile_id: int, extra_payment: Optional[float] = Quer
         extra_payment=sim_extra,
         post_promo_min_mode=profile.get("post_promo_min_mode") or "auto_issuer",
         post_promo_minimum_payment=float(profile.get("post_promo_minimum_payment") or 0.0),
+        pay_promo_on_time=bool(profile.get("pay_promo_on_time", False)),
     )
     return {
         "profile": profile,

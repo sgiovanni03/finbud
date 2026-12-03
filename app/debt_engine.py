@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import base64
 import calendar
 import urllib.request
@@ -32,6 +33,7 @@ def compute_amortization_schedule(
     extra_payment: float = 0.0,
     post_promo_min_mode: str = "auto_issuer",
     post_promo_minimum_payment: float = 0.0,
+    pay_promo_on_time: bool = False,
 ) -> Dict[str, Any]:
     """
     Computes a month-by-month amortization schedule supporting:
@@ -104,10 +106,38 @@ def compute_amortization_schedule(
             "never_pays_off": False,
             "post_promo_transition_date": None,
             "post_promo_min_payment_peak": min_pay,
+            "promo_payoff_monthly_payment": min_pay,
+            "promo_payoff_end_date": None,
             "schedule": [],
         }
 
-    if monthly_budget <= 0:
+    # Pre-compute target monthly payment slices when pay_promo_on_time=True
+    promo_payoff_monthly_payment = min_pay
+    promo_payoff_end_date: Optional[str] = None
+    if pay_promo_on_time:
+        total_promo_slice = 0.0
+        for b in buckets:
+            if b["is_promo"] and b["balance"] > 0 and b["expires_on"]:
+                n_cycles = 0
+                for m_i in range(MAX_AMORTIZATION_MONTHS):
+                    d_i = _add_months(start_d, m_i, pref_day).strftime("%Y-%m-%d")
+                    if d_i < b["expires_on"]:
+                        n_cycles += 1
+                    else:
+                        break
+                n_cycles = max(1, n_cycles)
+                r_m = (b["apr"] / 100.0) / 12.0
+                if r_m <= 0:
+                    pmt = math.ceil((b["balance"] / n_cycles) * 100.0) / 100.0
+                else:
+                    pmt = math.ceil((b["balance"] * r_m / (1.0 - (1.0 + r_m) ** (-n_cycles))) * 100.0) / 100.0
+                b["target_monthly_slice"] = pmt
+                b["target_months"] = n_cycles
+                total_promo_slice = round(total_promo_slice + pmt, 2)
+        if total_promo_slice > 0:
+            promo_payoff_monthly_payment = max(min_pay, total_promo_slice)
+
+    if monthly_budget <= 0 and not (pay_promo_on_time and promo_payoff_monthly_payment > 0):
         return {
             "payoff_date": None,
             "months_to_payoff": 0,
@@ -116,6 +146,8 @@ def compute_amortization_schedule(
             "never_pays_off": True,
             "post_promo_transition_date": None,
             "post_promo_min_payment_peak": min_pay,
+            "promo_payoff_monthly_payment": min_pay,
+            "promo_payoff_end_date": None,
             "schedule": [],
         }
 
@@ -175,7 +207,19 @@ def compute_amortization_schedule(
                 post_promo_transition_date = pay_date_str
             notes.append(f"Min payment adjusted to ${effective_min_pay:,.2f}/mo")
 
-        effective_budget = round(effective_min_pay + extra_pay, 2)
+        # 2c. If planning to pay promo off on time, ensure monthly budget covers active promo slices
+        active_promo_slice = 0.0
+        if pay_promo_on_time:
+            for b in buckets:
+                if b["is_promo"] and not b["expired"] and b["balance"] > 0 and b.get("target_monthly_slice"):
+                    active_promo_slice = round(active_promo_slice + min(b["target_monthly_slice"], b["balance"] + b["interest_due"]), 2)
+            if active_promo_slice > 0:
+                promo_payoff_end_date = pay_date_str
+                if month_idx == 0 and active_promo_slice > effective_min_pay:
+                    notes.append(f"On-time promo payoff plan: ${max(effective_min_pay, active_promo_slice):,.2f}/mo")
+
+        base_required = max(effective_min_pay, active_promo_slice) if pay_promo_on_time else effective_min_pay
+        effective_budget = round(base_required + extra_pay, 2)
         payment = min(effective_budget, total_due)
 
         # 3. Apply payment to accrued interest first, then principal
@@ -216,8 +260,19 @@ def compute_amortization_schedule(
                 b["balance"] = round(b["balance"] + b["interest_due"], 2)
                 b["interest_due"] = 0.0
 
-        # Pay principal according to strategy
+        # Pay principal according to strategy (prioritizing targeted promo slices first if pay_promo_on_time=True)
         principal_paid_this_month = 0.0
+        if pay_promo_on_time:
+            for b in buckets:
+                if remaining_payment <= 0:
+                    break
+                if b["is_promo"] and not b["expired"] and b["balance"] > 0 and b.get("target_monthly_slice"):
+                    target_prin = min(remaining_payment, b["balance"], b["target_monthly_slice"])
+                    if target_prin > 0:
+                        b["balance"] = round(b["balance"] - target_prin, 2)
+                        remaining_payment = round(remaining_payment - target_prin, 2)
+                        principal_paid_this_month = round(principal_paid_this_month + target_prin, 2)
+
         for b in ordered:
             if remaining_payment <= 0:
                 break
@@ -261,6 +316,8 @@ def compute_amortization_schedule(
         "never_pays_off": never_pays_off,
         "post_promo_transition_date": post_promo_transition_date,
         "post_promo_min_payment_peak": round(post_promo_min_peak, 2),
+        "promo_payoff_monthly_payment": round(promo_payoff_monthly_payment, 2),
+        "promo_payoff_end_date": promo_payoff_end_date,
         "schedule": schedule,
     }
 

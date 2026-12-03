@@ -2305,6 +2305,13 @@
         <div id="debt-promo-tranches-list" class="space-y-2">
           <!-- Dynamic promo rows -->
         </div>
+        <div class="pt-2 border-t border-slate-800/80 space-y-1.5">
+          <label class="flex items-center space-x-2 text-cyan-200 cursor-pointer select-none">
+            <input type="checkbox" id="debt-form-pay-promo-ontime" onchange="updatePromoOnTimePreview()" class="rounded border-slate-700 text-emerald-500 focus:ring-0">
+            <span class="font-semibold">Plan to pay promo balance(s) off on time (before expiration)</span>
+          </label>
+          <p id="debt-promo-ontime-hint" class="hidden text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-2.5 py-1.5 ml-5 font-mono"></p>
+        </div>
       </div>
 
       <!-- Recurring Schedule Toggle -->
@@ -2390,6 +2397,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261202_debt2"></script>
+  <script src="/static/js/app.js?v=20261202_debt3"></script>
 </body>
 </html>

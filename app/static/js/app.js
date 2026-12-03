@@ -3850,6 +3850,10 @@ function renderDebtView() {
         ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30">Recurring Synced</span>`
         : `<span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">Manual Only</span>`;
 
+      const onTimeBadge = p.pay_promo_on_time
+        ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Promo On-Time Plan</span>`
+        : ``;
+
       return `
         <div class="glass-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div class="space-y-2 min-w-0">
@@ -3860,6 +3864,7 @@ function renderDebtView() {
               </button>
               <span class="text-[11px] px-2 py-0.5 rounded-md ${getCategoryBadgeStyle(p.account_type)}">${escapeHtml(p.account_type || 'Liability')}</span>
               ${payoffBadge}
+              ${onTimeBadge}
               ${recBadge}
             </div>
             <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-300">
@@ -3953,23 +3958,73 @@ function addPromoTrancheRow(tr = null) {
     </div>
     <div class="sm:col-span-3">
       <label class="block text-[10px] text-slate-400 mb-0.5">Promo Balance ($)</label>
-      <input type="number" step="0.01" class="promo-balance w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.balance != null ? Number(tr.balance).toFixed(2) : ''}" placeholder="0.00">
+      <input type="number" step="0.01" oninput="updatePromoOnTimePreview()" class="promo-balance w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.balance != null ? Number(tr.balance).toFixed(2) : ''}" placeholder="0.00">
     </div>
     <div class="sm:col-span-2">
       <label class="block text-[10px] text-slate-400 mb-0.5">Promo APR %</label>
-      <input type="number" step="0.01" class="promo-apr w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.apr != null ? Number(tr.apr) : 0}" placeholder="0.00">
+      <input type="number" step="0.01" oninput="updatePromoOnTimePreview()" class="promo-apr w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.apr != null ? Number(tr.apr) : 0}" placeholder="0.00">
     </div>
     <div class="sm:col-span-3">
       <label class="block text-[10px] text-slate-400 mb-0.5">Expires On</label>
-      <input type="date" class="promo-expires w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.expires_on || ''}">
+      <input type="date" onchange="updatePromoOnTimePreview()" class="promo-expires w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.expires_on || ''}">
     </div>
     <div class="col-span-2 sm:col-span-1 flex justify-end">
-      <button type="button" onclick="this.closest('.debt-promo-row').remove()" class="p-1.5 rounded-lg bg-slate-950 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-800" title="Remove promo">
+      <button type="button" onclick="this.closest('.debt-promo-row').remove(); updatePromoOnTimePreview()" class="p-1.5 rounded-lg bg-slate-950 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-800" title="Remove promo">
         ✕
       </button>
     </div>
   `;
   list.appendChild(row);
+  updatePromoOnTimePreview();
+}
+
+function updatePromoOnTimePreview() {
+  const checked = document.getElementById("debt-form-pay-promo-ontime")?.checked || false;
+  const hint = document.getElementById("debt-promo-ontime-hint");
+  if (!hint) return;
+  if (!checked) {
+    hint.classList.add("hidden");
+    return;
+  }
+  const startDateStr = document.getElementById("debt-form-start-date")?.value || "";
+  if (!startDateStr) {
+    hint.classList.add("hidden");
+    return;
+  }
+  const [sy, sm, sd] = startDateStr.split("-").map(Number);
+  let totalTargetPmt = 0;
+  let details = [];
+
+  document.querySelectorAll("#debt-promo-tranches-list .debt-promo-row").forEach(row => {
+    const bal = parseFloat(row.querySelector(".promo-balance")?.value) || 0;
+    const apr = parseFloat(row.querySelector(".promo-apr")?.value) || 0;
+    const exp = row.querySelector(".promo-expires")?.value || "";
+    const label = row.querySelector(".promo-label")?.value.trim() || "Promo";
+    if (bal > 0 && exp) {
+      let cycles = 0;
+      for (let m = 0; m < 600; m++) {
+        const d = new Date(sy, (sm - 1) + m, sd);
+        const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (ds < exp) cycles++;
+        else break;
+      }
+      cycles = Math.max(1, cycles);
+      const rm = (apr / 100) / 12;
+      const pmt = rm <= 0
+        ? Math.ceil((bal / cycles) * 100) / 100
+        : Math.ceil((bal * rm / (1 - Math.pow(1 + rm, -cycles))) * 100) / 100;
+      totalTargetPmt += pmt;
+      details.push(`${label}: ${formatCurrency(pmt)}/mo × ${cycles} mo`);
+    }
+  });
+
+  if (totalTargetPmt > 0) {
+    hint.classList.remove("hidden");
+    hint.textContent = `On-time promo target: ${formatCurrency(totalTargetPmt)}/mo (${details.join(" · ")})`;
+  } else {
+    hint.classList.remove("hidden");
+    hint.textContent = "Add a promo balance with an Expiration Date above to calculate the on-time payoff amount.";
+  }
 }
 
 function onDebtPostMinModeChange() {
@@ -4017,8 +4072,10 @@ function openDebtModal(profileId = null, focusUpload = false, preselectAccId = n
       document.getElementById("debt-form-post-min-mode").value = p.post_promo_min_mode || "auto_issuer";
       document.getElementById("debt-form-post-min-pay").value = Number(p.post_promo_minimum_payment || 0).toFixed(2);
       onDebtPostMinModeChange();
+      document.getElementById("debt-form-pay-promo-ontime").checked = Boolean(p.pay_promo_on_time);
       document.getElementById("debt-form-auto-recurring").checked = p.auto_create_recurring !== false;
       (p.promo_tranches || []).forEach(tr => addPromoTrancheRow(tr));
+      updatePromoOnTimePreview();
     }
   } else {
     document.getElementById("modal-debt-title").textContent = "Configure Liability & Payoff Plan";
@@ -4032,7 +4089,9 @@ function openDebtModal(profileId = null, focusUpload = false, preselectAccId = n
     document.getElementById("debt-form-post-min-mode").value = "auto_issuer";
     document.getElementById("debt-form-post-min-pay").value = "";
     onDebtPostMinModeChange();
+    document.getElementById("debt-form-pay-promo-ontime").checked = false;
     document.getElementById("debt-form-auto-recurring").checked = true;
+    updatePromoOnTimePreview();
   }
 
   openModal("modal-debt-profile");
@@ -4123,6 +4182,7 @@ async function submitDebtProfileForm() {
     const strategy = document.getElementById("debt-form-strategy").value;
     const postMinMode = document.getElementById("debt-form-post-min-mode")?.value || "auto_issuer";
     const postMinPay = parseFloat(document.getElementById("debt-form-post-min-pay")?.value) || 0;
+    const payPromoOnTime = document.getElementById("debt-form-pay-promo-ontime")?.checked || false;
     const autoRecurring = document.getElementById("debt-form-auto-recurring").checked;
 
     if (!accountId || isNaN(totalBalance) || isNaN(minPayment) || !startDate) {
@@ -4157,6 +4217,7 @@ async function submitDebtProfileForm() {
         promo_tranches: promoTranches,
         post_promo_min_mode: postMinMode,
         post_promo_minimum_payment: postMinPay,
+        pay_promo_on_time: payPromoOnTime,
         auto_create_recurring: autoRecurring
       })
     });

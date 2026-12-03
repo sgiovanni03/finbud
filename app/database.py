@@ -251,6 +251,7 @@ def init_db():
             post_promo_recurring_rule_id INTEGER,
             post_promo_min_mode TEXT DEFAULT 'auto_issuer',
             post_promo_minimum_payment REAL DEFAULT 0.0,
+            pay_promo_on_time INTEGER DEFAULT 0,
             payoff_date TEXT,
             months_to_payoff INTEGER DEFAULT 0,
             total_interest REAL DEFAULT 0.0,
@@ -268,6 +269,8 @@ def init_db():
         cur.execute("ALTER TABLE debt_profiles ADD COLUMN post_promo_min_mode TEXT DEFAULT 'auto_issuer';")
     if "post_promo_minimum_payment" not in dp_cols:
         cur.execute("ALTER TABLE debt_profiles ADD COLUMN post_promo_minimum_payment REAL DEFAULT 0.0;")
+    if "pay_promo_on_time" not in dp_cols:
+        cur.execute("ALTER TABLE debt_profiles ADD COLUMN pay_promo_on_time INTEGER DEFAULT 0;")
 
     # 5. Ensure fast lookup indexes for transactions and recurring rules
     cur.execute("CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(transaction_date);")
@@ -1103,6 +1106,7 @@ def _hydrate_debt_profile_row(row: sqlite3.Row) -> Dict[str, Any]:
         d["promo_tranches"] = []
     d["never_pays_off"] = bool(d.get("never_pays_off"))
     d["auto_create_recurring"] = bool(d.get("auto_create_recurring", 1))
+    d["pay_promo_on_time"] = bool(d.get("pay_promo_on_time", 0))
     return d
 
 
@@ -1149,6 +1153,7 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
     promo_tranches = data.get("promo_tranches") or []
     post_promo_min_mode = (data.get("post_promo_min_mode") or "auto_issuer").strip().lower()
     post_promo_minimum_payment = round(float(data.get("post_promo_minimum_payment") or 0.0), 2)
+    pay_promo_on_time = bool(data.get("pay_promo_on_time", False))
     lender_name = (data.get("lender_name") or "").strip()
     notes = (data.get("notes") or "").strip()
     auto_create_recurring = bool(data.get("auto_create_recurring", True))
@@ -1164,6 +1169,7 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
         extra_payment=extra_payment,
         post_promo_min_mode=post_promo_min_mode,
         post_promo_minimum_payment=post_promo_minimum_payment,
+        pay_promo_on_time=pay_promo_on_time,
     )
 
     payoff_date = amort["payoff_date"]
@@ -1172,6 +1178,8 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
     never_pays_off = 1 if amort["never_pays_off"] else 0
     transition_date = amort.get("post_promo_transition_date")
     post_promo_peak = float(amort.get("post_promo_min_payment_peak") or minimum_payment)
+    promo_payoff_pmt = float(amort.get("promo_payoff_monthly_payment") or minimum_payment)
+    promo_payoff_end = amort.get("promo_payoff_end_date")
 
     conn = get_db()
     cur = conn.cursor()
@@ -1197,6 +1205,7 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
             SET lender_name = ?, total_balance = ?, standard_apr = ?, minimum_payment = ?,
                 extra_payment = ?, start_date = ?, payment_day = ?, allocation_strategy = ?,
                 promo_tranches_json = ?, post_promo_min_mode = ?, post_promo_minimum_payment = ?,
+                pay_promo_on_time = ?,
                 payoff_date = ?, months_to_payoff = ?,
                 total_interest = ?, never_pays_off = ?, auto_create_recurring = ?,
                 notes = ?, updated_at = ?
@@ -1205,6 +1214,7 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
             lender_name, total_balance, standard_apr, minimum_payment,
             extra_payment, start_date, payment_day, allocation_strategy,
             promo_json, post_promo_min_mode, post_promo_minimum_payment,
+            1 if pay_promo_on_time else 0,
             payoff_date, months_to_payoff,
             total_interest, never_pays_off, 1 if auto_create_recurring else 0,
             notes, now_iso, profile_id
@@ -1215,14 +1225,16 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
                 account_id, lender_name, total_balance, standard_apr, minimum_payment,
                 extra_payment, start_date, payment_day, allocation_strategy,
                 promo_tranches_json, post_promo_min_mode, post_promo_minimum_payment,
+                pay_promo_on_time,
                 recurring_rule_id, post_promo_recurring_rule_id, payoff_date, months_to_payoff,
                 total_interest, never_pays_off, auto_create_recurring, notes, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
         """, (
             account_id, lender_name, total_balance, standard_apr, minimum_payment,
             extra_payment, start_date, payment_day, allocation_strategy,
             promo_json, post_promo_min_mode, post_promo_minimum_payment,
+            1 if pay_promo_on_time else 0,
             payoff_date, months_to_payoff,
             total_interest, never_pays_off, 1 if auto_create_recurring else 0,
             notes, now_iso
@@ -1232,24 +1244,41 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
     conn.commit()
     conn.close()
 
-    # Sync monthly recurring schedule(s) for minimum payment until payoff_date
-    has_post_promo_jump = bool(transition_date and post_promo_peak > minimum_payment)
-    monthly_outflow_phase1 = -abs(round(minimum_payment + extra_payment, 2))
-    monthly_outflow_phase2 = -abs(round(post_promo_peak + extra_payment, 2))
+    # Sync monthly recurring schedule(s) until payoff_date
     rule_desc = f"Min Payment · {lender_name or acc_name}"
+    use_on_time_split = bool(pay_promo_on_time and promo_payoff_end and promo_payoff_pmt > minimum_payment)
 
-    if auto_create_recurring and monthly_outflow_phase1 < 0:
-        if has_post_promo_jump:
-            # Phase 1 ends the day before post-promo transition date; Phase 2 starts on transition_date
+    if use_on_time_split:
+        phase1_amount = -abs(round(promo_payoff_pmt + extra_payment, 2))
+        has_phase2 = bool(payoff_date and payoff_date > promo_payoff_end)
+        phase1_end = promo_payoff_end if has_phase2 else payoff_date
+        phase2_start = None
+        if has_phase2:
+            # Next day after promo_payoff_end so next monthly cycle picks up
+            p1_d = datetime.strptime(promo_payoff_end, "%Y-%m-%d").date()
+            phase2_start = (p1_d + timedelta(days=1)).strftime("%Y-%m-%d")
+        phase2_amount = -abs(round(minimum_payment + extra_payment, 2))
+        phase1_desc = f"Promo Payoff · {lender_name or acc_name}"
+        phase2_desc = f"{rule_desc} (Remaining Balance)"
+    else:
+        has_phase2 = bool(transition_date and post_promo_peak > minimum_payment)
+        phase1_amount = -abs(round(minimum_payment + extra_payment, 2))
+        phase2_amount = -abs(round(post_promo_peak + extra_payment, 2))
+        if has_phase2:
             trans_d = datetime.strptime(transition_date, "%Y-%m-%d").date()
             phase1_end = (trans_d - timedelta(days=1)).strftime("%Y-%m-%d")
+            phase2_start = transition_date
         else:
             phase1_end = payoff_date
+            phase2_start = None
+        phase1_desc = rule_desc
+        phase2_desc = f"{rule_desc} (Post-Promo)"
 
+    if auto_create_recurring and phase1_amount < 0:
         rule_payload = {
             "account_id": account_id,
-            "amount": monthly_outflow_phase1,
-            "description": rule_desc,
+            "amount": phase1_amount,
+            "description": phase1_desc,
             "frequency": "monthly",
             "start_date": start_date,
             "end_date": phase1_end,
@@ -1266,13 +1295,13 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
             c2.commit()
             c2.close()
 
-        if has_post_promo_jump:
+        if has_phase2 and phase2_start and phase2_amount < 0:
             phase2_payload = {
                 "account_id": account_id,
-                "amount": monthly_outflow_phase2,
-                "description": f"{rule_desc} (Post-Promo)",
+                "amount": phase2_amount,
+                "description": phase2_desc,
                 "frequency": "monthly",
-                "start_date": transition_date,
+                "start_date": phase2_start,
                 "end_date": payoff_date,
                 "day_of_month": payment_day,
                 "active": True,
