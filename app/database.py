@@ -233,6 +233,32 @@ def init_db():
     for k, v in defaults.items():
         cur.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
+    # 4b. Ensure debt_profiles table (Liabilities, Promo Tranches & Amortization Schedules)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS debt_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL UNIQUE,
+            lender_name TEXT DEFAULT '',
+            total_balance REAL NOT NULL DEFAULT 0.0,
+            standard_apr REAL NOT NULL DEFAULT 0.0,
+            minimum_payment REAL NOT NULL DEFAULT 0.0,
+            extra_payment REAL NOT NULL DEFAULT 0.0,
+            start_date TEXT NOT NULL,
+            payment_day INTEGER,
+            allocation_strategy TEXT DEFAULT 'highest_apr_first',
+            promo_tranches_json TEXT DEFAULT '[]',
+            recurring_rule_id INTEGER,
+            payoff_date TEXT,
+            months_to_payoff INTEGER DEFAULT 0,
+            total_interest REAL DEFAULT 0.0,
+            never_pays_off INTEGER DEFAULT 0,
+            auto_create_recurring INTEGER DEFAULT 1,
+            notes TEXT DEFAULT '',
+            updated_at TEXT,
+            FOREIGN KEY (account_id) REFERENCES accounts(account_id) ON DELETE CASCADE
+        );
+    """)
+
     # 5. Ensure fast lookup indexes for transactions and recurring rules
     cur.execute("CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(transaction_date);")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_tx_account ON transactions(account_id);")
@@ -1054,4 +1080,178 @@ def merge_database(
         raise e
     finally:
         conn.close()
+
+
+# --- Debt & Liabilities Profiles ---
+
+def _hydrate_debt_profile_row(row: sqlite3.Row) -> Dict[str, Any]:
+    import json as _json
+    d = dict(row)
+    try:
+        d["promo_tranches"] = _json.loads(d.get("promo_tranches_json") or "[]")
+    except Exception:
+        d["promo_tranches"] = []
+    d["never_pays_off"] = bool(d.get("never_pays_off"))
+    d["auto_create_recurring"] = bool(d.get("auto_create_recurring", 1))
+    return d
+
+
+def get_all_debt_profiles() -> List[Dict[str, Any]]:
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT dp.*, a.account_name, a.type as account_type, COALESCE(a.is_hidden, 0) as account_is_hidden,
+               r.active as recurring_active, r.amount as recurring_amount, r.end_date as recurring_end_date
+        FROM debt_profiles dp
+        JOIN accounts a ON dp.account_id = a.account_id
+        LEFT JOIN recurring_rules r ON dp.recurring_rule_id = r.id
+        ORDER BY dp.total_balance DESC, dp.account_id ASC
+    """).fetchall()
+    conn.close()
+    return [_hydrate_debt_profile_row(r) for r in rows]
+
+
+def get_debt_profile_by_id(profile_id: int) -> Optional[Dict[str, Any]]:
+    conn = get_db()
+    row = conn.execute("""
+        SELECT dp.*, a.account_name, a.type as account_type, COALESCE(a.is_hidden, 0) as account_is_hidden,
+               r.active as recurring_active, r.amount as recurring_amount, r.end_date as recurring_end_date
+        FROM debt_profiles dp
+        JOIN accounts a ON dp.account_id = a.account_id
+        LEFT JOIN recurring_rules r ON dp.recurring_rule_id = r.id
+        WHERE dp.id = ?
+    """, (profile_id,)).fetchone()
+    conn.close()
+    return _hydrate_debt_profile_row(row) if row else None
+
+
+def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
+    import json as _json
+    from app.debt_engine import compute_amortization_schedule
+
+    account_id = int(data["account_id"])
+    total_balance = round(float(data.get("total_balance") or 0.0), 2)
+    standard_apr = round(float(data.get("standard_apr") or 0.0), 3)
+    minimum_payment = round(float(data.get("minimum_payment") or 0.0), 2)
+    extra_payment = round(float(data.get("extra_payment") or 0.0), 2)
+    start_date = (data.get("start_date") or date.today().strftime("%Y-%m-%d"))[:10]
+    payment_day = int(data["payment_day"]) if data.get("payment_day") else int(start_date.split("-")[2])
+    allocation_strategy = data.get("allocation_strategy") or "highest_apr_first"
+    promo_tranches = data.get("promo_tranches") or []
+    lender_name = (data.get("lender_name") or "").strip()
+    notes = (data.get("notes") or "").strip()
+    auto_create_recurring = bool(data.get("auto_create_recurring", True))
+
+    amort = compute_amortization_schedule(
+        total_balance=total_balance,
+        standard_apr=standard_apr,
+        minimum_payment=minimum_payment,
+        start_date_str=start_date,
+        payment_day=payment_day,
+        promo_tranches=promo_tranches,
+        allocation_strategy=allocation_strategy,
+        extra_payment=extra_payment,
+    )
+
+    payoff_date = amort["payoff_date"]
+    months_to_payoff = int(amort["months_to_payoff"])
+    total_interest = float(amort["total_interest"])
+    never_pays_off = 1 if amort["never_pays_off"] else 0
+
+    conn = get_db()
+    cur = conn.cursor()
+    acc_row = cur.execute("SELECT account_name FROM accounts WHERE account_id = ?", (account_id,)).fetchone()
+    if not acc_row:
+        conn.close()
+        raise ValueError(f"Account #{account_id} does not exist.")
+    acc_name = acc_row["account_name"]
+
+    existing = cur.execute("SELECT id, recurring_rule_id FROM debt_profiles WHERE account_id = ?", (account_id,)).fetchone()
+    linked_rule_id = existing["recurring_rule_id"] if existing else None
+    promo_json = _json.dumps(promo_tranches)
+    now_iso = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    if existing:
+        profile_id = existing["id"]
+        cur.execute("""
+            UPDATE debt_profiles
+            SET lender_name = ?, total_balance = ?, standard_apr = ?, minimum_payment = ?,
+                extra_payment = ?, start_date = ?, payment_day = ?, allocation_strategy = ?,
+                promo_tranches_json = ?, payoff_date = ?, months_to_payoff = ?,
+                total_interest = ?, never_pays_off = ?, auto_create_recurring = ?,
+                notes = ?, updated_at = ?
+            WHERE id = ?
+        """, (
+            lender_name, total_balance, standard_apr, minimum_payment,
+            extra_payment, start_date, payment_day, allocation_strategy,
+            promo_json, payoff_date, months_to_payoff,
+            total_interest, never_pays_off, 1 if auto_create_recurring else 0,
+            notes, now_iso, profile_id
+        ))
+    else:
+        cur.execute("""
+            INSERT INTO debt_profiles (
+                account_id, lender_name, total_balance, standard_apr, minimum_payment,
+                extra_payment, start_date, payment_day, allocation_strategy,
+                promo_tranches_json, recurring_rule_id, payoff_date, months_to_payoff,
+                total_interest, never_pays_off, auto_create_recurring, notes, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            account_id, lender_name, total_balance, standard_apr, minimum_payment,
+            extra_payment, start_date, payment_day, allocation_strategy,
+            promo_json, payoff_date, months_to_payoff,
+            total_interest, never_pays_off, 1 if auto_create_recurring else 0,
+            notes, now_iso
+        ))
+        profile_id = cur.lastrowid
+
+    conn.commit()
+    conn.close()
+
+    # Sync monthly recurring schedule for minimum payment until payoff_date
+    monthly_outflow = -abs(round(minimum_payment + extra_payment, 2))
+    rule_desc = f"Min Payment · {lender_name or acc_name}"
+    if auto_create_recurring and monthly_outflow < 0:
+        rule_payload = {
+            "account_id": account_id,
+            "amount": monthly_outflow,
+            "description": rule_desc,
+            "frequency": "monthly",
+            "start_date": start_date,
+            "end_date": payoff_date,
+            "day_of_month": payment_day,
+            "active": True,
+        }
+        if linked_rule_id and get_recurring_rule_by_id(linked_rule_id):
+            update_recurring_rule(linked_rule_id, rule_payload)
+        else:
+            created_rule = create_recurring_rule(rule_payload)
+            linked_rule_id = created_rule["id"]
+            c2 = get_db()
+            c2.execute("UPDATE debt_profiles SET recurring_rule_id = ? WHERE id = ?", (linked_rule_id, profile_id))
+            c2.commit()
+            c2.close()
+    elif not auto_create_recurring and linked_rule_id and get_recurring_rule_by_id(linked_rule_id):
+        update_recurring_rule(linked_rule_id, {"active": False})
+
+    return get_debt_profile_by_id(profile_id)
+
+
+def delete_debt_profile(profile_id: int, delete_recurring: bool = False) -> bool:
+    conn = get_db()
+    row = conn.execute("SELECT recurring_rule_id FROM debt_profiles WHERE id = ?", (profile_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    rule_id = row["recurring_rule_id"]
+    cur = conn.cursor()
+    cur.execute("DELETE FROM debt_profiles WHERE id = ?", (profile_id,))
+    conn.commit()
+    affected = cur.rowcount
+    conn.close()
+
+    if delete_recurring and rule_id:
+        delete_recurring_rule(rule_id)
+    return affected > 0
+
 

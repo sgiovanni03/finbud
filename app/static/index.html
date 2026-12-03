@@ -331,6 +331,14 @@
           <span id="nav-badge-rec" class="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-slate-900 text-slate-400 border border-slate-800">0</span>
         </button>
 
+        <button onclick="switchTab('debt')" id="tab-btn-debt" class="tab-btn w-full px-3 py-2.5 rounded-xl text-xs font-medium border border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-900/60 flex items-center justify-between transition group">
+          <span class="flex items-center space-x-2.5">
+            <i data-lucide="credit-card" class="w-4 h-4"></i>
+            <span>Debt &amp; Payoff</span>
+          </span>
+          <span id="nav-badge-debt" class="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-slate-900 text-slate-400 border border-slate-800">0</span>
+        </button>
+
         <button onclick="switchTab('import')" id="tab-btn-import" class="tab-btn w-full px-3 py-2.5 rounded-xl text-xs font-medium border border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-900/60 flex items-center justify-between transition group">
           <span class="flex items-center space-x-2.5">
             <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
@@ -1566,6 +1574,95 @@
         </div>
       </section>
 
+      <!-- ==================== 6. DEBT & LIABILITIES PAYOFF VIEW ==================== -->
+      <section id="view-debt" class="hidden space-y-6 view-animate">
+        <!-- Top Action Bar -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-extrabold text-white tracking-tight">Debt &amp; Liabilities Payoff</h2>
+            <p class="text-xs text-slate-400">Amortization schedules with promo APR tracking, payoff dates, and automatic minimum-payment recurring rules.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openDebtModal(null, true)" class="flex items-center space-x-1.5 bg-gradient-to-r from-emerald-500/20 to-teal-500/20 hover:from-emerald-500/30 hover:to-teal-500/30 text-emerald-300 border border-emerald-500/40 font-semibold px-3.5 py-2 rounded-xl text-xs transition shadow-sm">
+              <i data-lucide="file-up" class="w-4 h-4 text-emerald-400"></i>
+              <span>Upload Statement (PDF / Image)</span>
+            </button>
+            <button onclick="openDebtModal()" class="flex items-center space-x-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-3.5 py-2 rounded-xl text-xs transition shadow-md">
+              <i data-lucide="plus" class="w-4 h-4 stroke-[2.5]"></i>
+              <span>Add Liability Plan</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4 Bento KPI Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Total Tracked Debt</span>
+              <i data-lucide="credit-card" class="w-4 h-4 text-rose-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="debt-kpi-total-balance" class="text-2xl font-extrabold font-mono text-white">$0.00</div>
+            </div>
+            <span id="debt-kpi-count" class="text-[11px] text-slate-400">0 active liabilities</span>
+          </div>
+
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Monthly Min Payments</span>
+              <i data-lucide="calendar-clock" class="w-4 h-4 text-emerald-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="debt-kpi-min-payments" class="text-2xl font-extrabold font-mono text-emerald-400">$0.00</div>
+            </div>
+            <span class="text-[11px] text-slate-400">Total committed / mo</span>
+          </div>
+
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Projected Interest</span>
+              <i data-lucide="percent" class="w-4 h-4 text-amber-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="debt-kpi-total-interest" class="text-2xl font-extrabold font-mono text-amber-300">$0.00</div>
+            </div>
+            <span class="text-[11px] text-slate-400">At current payment pace</span>
+          </div>
+
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Debt-Free Target</span>
+              <i data-lucide="flag" class="w-4 h-4 text-emerald-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="debt-kpi-payoff-date" class="text-xl font-extrabold font-mono text-emerald-300">--</div>
+            </div>
+            <span id="debt-kpi-payoff-sub" class="text-[11px] text-slate-400">Latest payoff date</span>
+          </div>
+        </div>
+
+        <!-- Tracked Liabilities Grid / List -->
+        <div id="debt-profiles-container" class="space-y-3">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Unconfigured Liability Accounts from Chart of Accounts -->
+        <div id="debt-unconfigured-section" class="glass-card rounded-2xl p-5 hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center space-x-2">
+                <i data-lucide="layers" class="w-4 h-4 text-amber-400"></i>
+                <span>Liability Accounts Without a Payoff Plan</span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">Credit cards or loans in your Chart of Accounts ready for an amortization schedule.</p>
+            </div>
+          </div>
+          <div id="debt-unconfigured-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -1586,6 +1683,10 @@
     <button onclick="switchTab('recurring')" id="mob-tab-recurring" class="flex flex-col items-center py-1 px-2.5 rounded-xl text-slate-400 active:scale-95 transition">
       <i data-lucide="repeat" class="w-4 h-4"></i>
       <span class="text-[10px] font-medium mt-0.5">Recurring</span>
+    </button>
+    <button onclick="switchTab('debt')" id="mob-tab-debt" class="flex flex-col items-center py-1 px-2.5 rounded-xl text-slate-400 active:scale-95 transition">
+      <i data-lucide="credit-card" class="w-4 h-4"></i>
+      <span class="text-[10px] font-medium mt-0.5">Debt</span>
     </button>
     <button onclick="switchTab('import')" id="mob-tab-import" class="flex flex-col items-center py-1 px-2.5 rounded-xl text-slate-400 active:scale-95 transition">
       <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
@@ -2076,6 +2177,196 @@
     </div>
   </div>
 
+  <!-- Modal: Add / Edit Debt Profile & Upload Statement -->
+  <div id="modal-debt-profile" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 hidden">
+    <div class="glass-card rounded-t-3xl sm:rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto custom-scrollbar view-animate">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h3 id="modal-debt-title" class="text-base font-bold text-white">Configure Liability &amp; Payoff Plan</h3>
+          <p class="text-[11px] text-slate-400">Upload a statement to auto-fill balances &amp; promo rates, or enter details manually.</p>
+        </div>
+        <button onclick="closeModal('modal-debt-profile')" class="text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Statement Upload Box -->
+      <div id="debt-statement-upload-box" class="rounded-2xl bg-slate-950/80 border border-dashed border-emerald-500/40 p-3.5 space-y-2">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="flex items-center space-x-2.5">
+            <div class="p-2 rounded-xl bg-emerald-500/15 text-emerald-300">
+              <i data-lucide="file-up" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <div class="text-xs font-bold text-white">Parse Credit Card / Loan Statement</div>
+              <div class="text-[11px] text-slate-400">Supports PDF, PNG, JPG, or TXT/CSV statements</div>
+            </div>
+          </div>
+          <label class="cursor-pointer inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-semibold text-xs border border-emerald-500/30 transition shrink-0">
+            <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+            <span>Choose Statement</span>
+            <input type="file" id="debt-statement-file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv" onchange="uploadAndParseDebtStatement(this)" class="hidden">
+          </label>
+        </div>
+        <div id="debt-parse-status" class="hidden text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-emerald-300"></div>
+      </div>
+
+      <!-- Account Selection or Inline Creation -->
+      <div class="space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <label class="text-slate-300 font-semibold">Tie to Liability Account</label>
+          <button type="button" onclick="toggleDebtNewAccountMode()" id="btn-debt-toggle-new-acc" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold">
+            + Create New Account Instead
+          </button>
+        </div>
+
+        <div id="debt-existing-acc-wrap">
+          <select id="debt-form-account" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
+            <!-- Populated by JS -->
+          </select>
+        </div>
+
+        <div id="debt-new-acc-wrap" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] text-slate-400 mb-1">New Account Name</label>
+            <input type="text" id="debt-new-acc-name" placeholder="e.g. Chase Sapphire Preferred" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Account Type</label>
+            <select id="debt-new-acc-type" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
+              <option value="Credit Card">Credit Card</option>
+              <option value="Installment">Installment Loan</option>
+              <option value="Auto Loan">Auto Loan</option>
+              <option value="Student Loans">Student Loans</option>
+              <option value="Mortgage">Mortgage</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Core Numbers -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Total Balance ($)</label>
+          <input type="number" step="0.01" id="debt-form-balance" placeholder="0.00" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Standard APR (%)</label>
+          <input type="number" step="0.01" id="debt-form-apr" placeholder="24.99" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Minimum Payment ($/mo)</label>
+          <input type="number" step="0.01" id="debt-form-min-pay" placeholder="150.00" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Extra Monthly ($)</label>
+          <input type="number" step="0.01" id="debt-form-extra-pay" value="0.00" placeholder="0.00" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">First Payment Date</label>
+          <input type="date" id="debt-form-start-date" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Allocation Rule</label>
+          <select id="debt-form-strategy" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
+            <option value="highest_apr_first">Highest APR First (Standard)</option>
+            <option value="promo_first">Expiring Promo Balances First</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Flexible Promotional Balances Section -->
+      <div class="rounded-2xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <div>
+            <span class="font-bold text-white">Promotional APR Balances</span>
+            <span class="text-[11px] text-slate-400 block">Track 0% balance transfers or intro APRs with expiration dates (remaining balance uses Standard APR).</span>
+          </div>
+          <button type="button" onclick="addPromoTrancheRow()" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 font-semibold border border-slate-700 text-[11px] shrink-0">
+            + Add Promo
+          </button>
+        </div>
+        <div id="debt-promo-tranches-list" class="space-y-2">
+          <!-- Dynamic promo rows -->
+        </div>
+      </div>
+
+      <!-- Recurring Schedule Toggle -->
+      <div class="bg-slate-950/60 p-3 rounded-xl border border-slate-800 text-xs">
+        <label class="flex items-center space-x-2 text-slate-200 cursor-pointer select-none">
+          <input type="checkbox" id="debt-form-auto-recurring" checked class="rounded border-slate-700 text-emerald-500 focus:ring-0">
+          <span class="font-semibold">Auto-create monthly Recurring Schedule for minimum payment until payoff date</span>
+        </label>
+        <p class="text-[11px] text-slate-400 mt-1 ml-5">
+          Automatically adds monthly minimum payments to your Cash Flow Forecast &amp; Ledger and stops on the calculated payoff date.
+        </p>
+      </div>
+
+      <div class="flex items-center justify-end space-x-2 pt-2 border-t border-slate-800">
+        <button onclick="closeModal('modal-debt-profile')" class="px-4 py-2 text-xs text-slate-400 hover:text-white bg-slate-800 rounded-xl">Cancel</button>
+        <button onclick="submitDebtProfileForm()" id="btn-save-debt-profile" class="px-5 py-2 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl shadow-md">
+          Save &amp; Build Amortization
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Amortization Schedule Viewer -->
+  <div id="modal-debt-schedule" onclick="if(event.target===this) closeModal('modal-debt-schedule')" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 hidden">
+    <div class="glass-card rounded-t-3xl sm:rounded-2xl max-w-4xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90dvh] flex flex-col view-animate">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
+        <div>
+          <h3 id="schedule-modal-title" class="text-base font-bold text-white">Amortization Schedule</h3>
+          <p id="schedule-modal-subtitle" class="text-[11px] text-slate-400">Month-by-month principal, interest &amp; promo expiration breakdown</p>
+        </div>
+        <button onclick="closeModal('modal-debt-schedule')" class="text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- What-If Extra Payment Simulator -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-xl p-3 text-xs shrink-0">
+        <div class="flex flex-wrap items-center gap-3">
+          <div>
+            <span class="text-slate-400 block text-[10px] uppercase">Payoff Date</span>
+            <span id="sched-stat-payoff" class="font-mono font-bold text-emerald-400 text-sm">--</span>
+          </div>
+          <div class="border-l border-slate-800 pl-3">
+            <span class="text-slate-400 block text-[10px] uppercase">Months</span>
+            <span id="sched-stat-months" class="font-mono font-bold text-white text-sm">--</span>
+          </div>
+          <div class="border-l border-slate-800 pl-3">
+            <span class="text-slate-400 block text-[10px] uppercase">Total Interest</span>
+            <span id="sched-stat-interest" class="font-mono font-bold text-amber-300 text-sm">--</span>
+          </div>
+        </div>
+        <div class="flex items-center space-x-2">
+          <label class="text-slate-300 font-medium whitespace-nowrap">Simulate Extra $/mo:</label>
+          <input type="number" step="10" min="0" id="sched-sim-extra" oninput="simulateDebtScheduleExtra()" class="w-24 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs focus:border-emerald-500 focus:outline-none">
+        </div>
+      </div>
+
+      <div class="overflow-auto flex-1 custom-scrollbar rounded-xl border border-slate-800/80">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-950 text-slate-400 uppercase tracking-wider sticky top-0 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">#</th>
+              <th class="py-2.5 px-3">Date</th>
+              <th class="py-2.5 px-3 text-right">Payment</th>
+              <th class="py-2.5 px-3 text-right">Principal</th>
+              <th class="py-2.5 px-3 text-right">Interest</th>
+              <th class="py-2.5 px-3 text-right">Std Bal</th>
+              <th class="py-2.5 px-3 text-right">Promo Bal</th>
+              <th class="py-2.5 px-3 text-right">Ending Bal</th>
+              <th class="py-2.5 px-3">Notes</th>
+            </tr>
+          </thead>
+          <tbody id="debt-schedule-tbody" class="divide-y divide-slate-800/70 font-mono text-slate-200"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div id="toast" class="fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 glass-card border border-slate-700/80 text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center space-x-3 text-xs hidden transition-all duration-300">
     <i data-lucide="info" id="toast-icon" class="w-4 h-4 text-emerald-400 shrink-0"></i>
@@ -2083,6 +2374,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261128_ai1"></script>
+  <script src="/static/js/app.js?v=20261202_debt1"></script>
 </body>
 </html>

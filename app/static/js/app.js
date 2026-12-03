@@ -401,12 +401,13 @@ const VIEW_META = {
   'accounts': { title: 'Chart of Accounts', subtitle: 'Grouped accounts, starting reserves, and net balances' },
   'account-detail': { title: 'Account Ledger Detail', subtitle: 'Individual account reconciliation & running balance' },
   'recurring': { title: 'Recurring Rules', subtitle: 'Automated paychecks, bills, and subscription schedules' },
+  'debt': { title: 'Debt & Liabilities Payoff', subtitle: 'Promo APR amortization, payoff timelines & minimum payment sync' },
   'import': { title: 'Excel Import & Export', subtitle: 'Multi-sheet workbook ingestion & full ledger backups' }
 };
 
 function switchTab(tabName) {
   activeTab = tabName;
-  const tabs = ['forecast', 'transactions', 'accounts', 'account-detail', 'recurring', 'import'];
+  const tabs = ['forecast', 'transactions', 'accounts', 'account-detail', 'recurring', 'debt', 'import'];
   tabs.forEach(t => {
     const view = document.getElementById(`view-${t}`);
     const btn = document.getElementById(`tab-btn-${t}`);
@@ -462,6 +463,8 @@ function switchTab(tabName) {
       dirtyTabs.delete('recurring');
       renderRecurringTable();
     }
+  } else if (tabName === 'debt') {
+    loadDebtProfiles();
   }
 
   if (tabName === 'forecast' && chartInstance) {
@@ -3512,6 +3515,8 @@ function buildCommandPaletteCatalog(query) {
     { category: "Navigation", icon: "receipt", label: "Go to Transactions Ledger", hint: "Filter & bulk reconcile", run: () => switchTab('transactions') },
     { category: "Navigation", icon: "layers", label: "Go to Chart of Accounts", hint: "Grouped & flat views", run: () => switchTab('accounts') },
     { category: "Navigation", icon: "repeat", label: "Go to Recurring Rules", hint: "Manage active schedules", run: () => switchTab('recurring') },
+    { category: "Navigation", icon: "credit-card", label: "Go to Debt & Payoff", hint: "Amortization & promo APR tracker", run: () => switchTab('debt') },
+    { category: "Actions", icon: "file-up", label: "Upload Credit Card Statement", hint: "Auto-parse balance, APR & promos", run: () => { switchTab('debt'); openDebtModal(null, true); } },
     { category: "Navigation", icon: "file-spreadsheet", label: "Go to Excel Import & Export", hint: "Upload .xlsx or .csv", run: () => switchTab('import') },
     { category: "Forecast Horizon", icon: "calendar", label: "Forecast Horizon: +30 Days", hint: "Set target date", run: () => { switchTab('forecast'); setForecastPreset('30d'); } },
     { category: "Forecast Horizon", icon: "calendar", label: "Forecast Horizon: +60 Days", hint: "Set target date", run: () => { switchTab('forecast'); setForecastPreset('60d'); } },
@@ -3769,5 +3774,465 @@ async function submitAiChat(e) {
     input?.focus();
   }
 }
+
+// --- Debt & Liabilities Payoff + Statement Parser + Amortization ---
+let debtProfiles = [];
+let unconfiguredLiabilities = [];
+let debtNewAccountMode = false;
+let currentScheduleProfileId = null;
+let debtSimTimer = null;
+
+async function loadDebtProfiles() {
+  try {
+    const res = await fetch("/api/debt/profiles");
+    if (!res.ok) throw new Error("Failed to load debt profiles");
+    const data = await res.json();
+    debtProfiles = data.profiles || [];
+    unconfiguredLiabilities = data.unconfigured_liabilities || [];
+    const badge = document.getElementById("nav-badge-debt");
+    if (badge) badge.textContent = debtProfiles.length;
+    renderDebtView();
+  } catch (err) {
+    console.error("Error loading debt profiles:", err);
+  }
+}
+
+function renderDebtView() {
+  const totalBal = debtProfiles.reduce((s, p) => s + (parseFloat(p.total_balance) || 0), 0);
+  const totalMin = debtProfiles.reduce((s, p) => s + (parseFloat(p.minimum_payment) || 0) + (parseFloat(p.extra_payment) || 0), 0);
+  const totalInt = debtProfiles.reduce((s, p) => s + (parseFloat(p.total_interest) || 0), 0);
+
+  let latestPayoff = null;
+  let anyNever = false;
+  debtProfiles.forEach(p => {
+    if (p.never_pays_off) anyNever = true;
+    if (p.payoff_date && (!latestPayoff || p.payoff_date > latestPayoff)) {
+      latestPayoff = p.payoff_date;
+    }
+  });
+
+  document.getElementById("debt-kpi-total-balance").textContent = formatCurrency(totalBal);
+  document.getElementById("debt-kpi-count").textContent = `${debtProfiles.length} active liabilit${debtProfiles.length === 1 ? 'y' : 'ies'}`;
+  document.getElementById("debt-kpi-min-payments").textContent = formatCurrency(totalMin);
+  document.getElementById("debt-kpi-total-interest").textContent = formatCurrency(totalInt);
+  document.getElementById("debt-kpi-payoff-date").textContent = anyNever ? "Check Payment" : (latestPayoff ? formatDate(latestPayoff) : "--");
+  document.getElementById("debt-kpi-payoff-sub").textContent = anyNever ? "Min payment <= monthly interest" : "Latest payoff across plans";
+
+  const container = document.getElementById("debt-profiles-container");
+  if (debtProfiles.length === 0) {
+    container.innerHTML = `
+      <div class="glass-card rounded-2xl p-8 text-center space-y-3">
+        <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-300 mx-auto">
+          <i data-lucide="credit-card" class="w-6 h-6"></i>
+        </div>
+        <h3 class="text-sm font-bold text-white">No Liability Payoff Plans Yet</h3>
+        <p class="text-xs text-slate-400 max-w-md mx-auto">
+          Upload a credit card statement (PDF or image) or configure a loan manually to build an amortization schedule with promo APR tracking and auto-sync minimum payments.
+        </p>
+      </div>
+    `;
+  } else {
+    container.innerHTML = debtProfiles.map(p => {
+      const promos = p.promo_tranches || [];
+      const promoHtml = promos.length > 0
+        ? promos.map(tr => `
+            <span class="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+              ${escapeHtml(tr.label || 'Promo')}: ${Number(tr.apr || 0).toFixed(2)}% on ${formatCurrency(tr.balance)}${tr.expires_on ? ` until ${tr.expires_on}` : ''}
+            </span>
+          `).join(" ")
+        : `<span class="text-[11px] text-slate-500">No promo balances</span>`;
+
+      const payoffBadge = p.never_pays_off
+        ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">Payment &le; Interest</span>`
+        : `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Payoff: ${formatDate(p.payoff_date)} (${p.months_to_payoff} mo)</span>`;
+
+      const recBadge = p.auto_create_recurring && p.recurring_rule_id
+        ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30">Recurring Synced</span>`
+        : `<span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">Manual Only</span>`;
+
+      return `
+        <div class="glass-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div class="space-y-2 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-xs px-2 py-0.5 rounded-lg bg-slate-900 text-emerald-400 border border-slate-800 font-semibold">#${p.account_id}</span>
+              <button type="button" onclick="openAccountDetail(${p.account_id})" class="text-sm font-extrabold text-white hover:text-emerald-300 transition text-left">
+                ${escapeHtml(p.account_name)}
+              </button>
+              <span class="text-[11px] px-2 py-0.5 rounded-md ${getCategoryBadgeStyle(p.account_type)}">${escapeHtml(p.account_type || 'Liability')}</span>
+              ${payoffBadge}
+              ${recBadge}
+            </div>
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-300">
+              <span>Balance: <b class="font-mono text-white">${formatCurrency(p.total_balance)}</b></span>
+              <span>Std APR: <b class="font-mono text-amber-300">${Number(p.standard_apr || 0).toFixed(2)}%</b></span>
+              <span>Min Pay: <b class="font-mono text-emerald-400">${formatCurrency(p.minimum_payment)}/mo</b>${p.extra_payment > 0 ? ` <span class="text-emerald-300">(+${formatCurrency(p.extra_payment)})</span>` : ''}</span>
+              <span>Total Interest: <b class="font-mono text-rose-300">${formatCurrency(p.total_interest)}</b></span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+              ${promoHtml}
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" onclick="openDebtScheduleModal(${p.id})" class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center space-x-1.5 transition">
+              <i data-lucide="table-2" class="w-3.5 h-3.5"></i>
+              <span>Amortization</span>
+            </button>
+            <button type="button" onclick="openDebtModal(${p.id})" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-semibold flex items-center space-x-1.5 transition">
+              <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+              <span>Edit</span>
+            </button>
+            <button type="button" onclick="deleteDebtProfile(${p.id})" class="p-2 rounded-xl bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-800 transition" title="Delete Payoff Plan">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  const unconfSec = document.getElementById("debt-unconfigured-section");
+  const unconfList = document.getElementById("debt-unconfigured-list");
+  if (unconfiguredLiabilities.length > 0) {
+    unconfSec.classList.remove("hidden");
+    unconfList.innerHTML = unconfiguredLiabilities.map(a => `
+      <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-white truncate">#${a.account_id} · ${escapeHtml(a.account_name)}</div>
+          <div class="text-[11px] text-slate-400">${escapeHtml(a.type || 'Liability')}</div>
+        </div>
+        <button type="button" onclick="openDebtModalForAccount(${a.account_id})" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold shrink-0 transition">
+          + Set Plan
+        </button>
+      </div>
+    `).join("");
+  } else {
+    unconfSec.classList.add("hidden");
+  }
+
+  lucide.createIcons();
+}
+
+function populateDebtAccountDropdown(selectedId = null) {
+  const sel = document.getElementById("debt-form-account");
+  if (!sel) return;
+  const sorted = [...(accounts || [])].sort((a, b) => {
+    const aIsDebt = (a.account_id >= 200 && a.account_id <= 299) ? 0 : 1;
+    const bIsDebt = (b.account_id >= 200 && b.account_id <= 299) ? 0 : 1;
+    return aIsDebt !== bIsDebt ? aIsDebt - bIsDebt : (a.account_id - b.account_id);
+  });
+  sel.innerHTML = sorted.map(a => `<option value="${a.account_id}">#${a.account_id} - ${escapeHtml(a.account_name)} (${escapeHtml(a.type || 'Account')})</option>`).join("");
+  if (selectedId) sel.value = String(selectedId);
+}
+
+function toggleDebtNewAccountMode(forceNew = null) {
+  debtNewAccountMode = forceNew !== null ? forceNew : !debtNewAccountMode;
+  const existingWrap = document.getElementById("debt-existing-acc-wrap");
+  const newWrap = document.getElementById("debt-new-acc-wrap");
+  const toggleBtn = document.getElementById("btn-debt-toggle-new-acc");
+  if (debtNewAccountMode) {
+    existingWrap.classList.add("hidden");
+    newWrap.classList.remove("hidden");
+    toggleBtn.textContent = "Use Existing Account Instead";
+  } else {
+    existingWrap.classList.remove("hidden");
+    newWrap.classList.add("hidden");
+    toggleBtn.textContent = "+ Create New Account Instead";
+  }
+}
+
+function addPromoTrancheRow(tr = null) {
+  const list = document.getElementById("debt-promo-tranches-list");
+  if (!list) return;
+  const row = document.createElement("div");
+  row.className = "debt-promo-row grid grid-cols-2 sm:grid-cols-12 gap-2 p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 items-end";
+  row.innerHTML = `
+    <div class="col-span-2 sm:col-span-3">
+      <label class="block text-[10px] text-slate-400 mb-0.5">Promo Label</label>
+      <input type="text" class="promo-label w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white text-xs" value="${escapeHtml(tr?.label || '0% Balance Transfer')}" placeholder="Balance Transfer">
+    </div>
+    <div class="sm:col-span-3">
+      <label class="block text-[10px] text-slate-400 mb-0.5">Promo Balance ($)</label>
+      <input type="number" step="0.01" class="promo-balance w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.balance != null ? Number(tr.balance).toFixed(2) : ''}" placeholder="0.00">
+    </div>
+    <div class="sm:col-span-2">
+      <label class="block text-[10px] text-slate-400 mb-0.5">Promo APR %</label>
+      <input type="number" step="0.01" class="promo-apr w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.apr != null ? Number(tr.apr) : 0}" placeholder="0.00">
+    </div>
+    <div class="sm:col-span-3">
+      <label class="block text-[10px] text-slate-400 mb-0.5">Expires On</label>
+      <input type="date" class="promo-expires w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-xs" value="${tr?.expires_on || ''}">
+    </div>
+    <div class="col-span-2 sm:col-span-1 flex justify-end">
+      <button type="button" onclick="this.closest('.debt-promo-row').remove()" class="p-1.5 rounded-lg bg-slate-950 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-800" title="Remove promo">
+        ✕
+      </button>
+    </div>
+  `;
+  list.appendChild(row);
+}
+
+function openDebtModalForAccount(accountId) {
+  openDebtModal(null, false, accountId);
+}
+
+function openDebtModal(profileId = null, focusUpload = false, preselectAccId = null) {
+  const statusEl = document.getElementById("debt-parse-status");
+  if (statusEl) {
+    statusEl.classList.add("hidden");
+    statusEl.textContent = "";
+  }
+  const fileEl = document.getElementById("debt-statement-file");
+  if (fileEl) fileEl.value = "";
+
+  toggleDebtNewAccountMode(false);
+  document.getElementById("debt-new-acc-name").value = "";
+  document.getElementById("debt-promo-tranches-list").innerHTML = "";
+
+  const today = new Date();
+  const defaultDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  if (profileId) {
+    const p = debtProfiles.find(x => x.id === profileId);
+    if (p) {
+      document.getElementById("modal-debt-title").textContent = `Edit Payoff Plan · ${p.account_name}`;
+      populateDebtAccountDropdown(p.account_id);
+      document.getElementById("debt-form-balance").value = Number(p.total_balance || 0).toFixed(2);
+      document.getElementById("debt-form-apr").value = Number(p.standard_apr || 0);
+      document.getElementById("debt-form-min-pay").value = Number(p.minimum_payment || 0).toFixed(2);
+      document.getElementById("debt-form-extra-pay").value = Number(p.extra_payment || 0).toFixed(2);
+      document.getElementById("debt-form-start-date").value = p.start_date || defaultDate;
+      document.getElementById("debt-form-strategy").value = p.allocation_strategy || "highest_apr_first";
+      document.getElementById("debt-form-auto-recurring").checked = p.auto_create_recurring !== false;
+      (p.promo_tranches || []).forEach(tr => addPromoTrancheRow(tr));
+    }
+  } else {
+    document.getElementById("modal-debt-title").textContent = "Configure Liability & Payoff Plan";
+    populateDebtAccountDropdown(preselectAccId);
+    document.getElementById("debt-form-balance").value = "";
+    document.getElementById("debt-form-apr").value = "";
+    document.getElementById("debt-form-min-pay").value = "";
+    document.getElementById("debt-form-extra-pay").value = "0.00";
+    document.getElementById("debt-form-start-date").value = defaultDate;
+    document.getElementById("debt-form-strategy").value = "highest_apr_first";
+    document.getElementById("debt-form-auto-recurring").checked = true;
+  }
+
+  openModal("modal-debt-profile");
+  if (focusUpload && fileEl) {
+    setTimeout(() => fileEl.click(), 120);
+  }
+}
+
+async function uploadAndParseDebtStatement(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+
+  const statusEl = document.getElementById("debt-parse-status");
+  statusEl.classList.remove("hidden");
+  statusEl.className = "text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-emerald-500/30 text-emerald-300";
+  statusEl.textContent = `Parsing "${file.name}" with AI (extracting balance, APR, min payment & promo tranches)...`;
+
+  const formData = new FormData();
+  formData.append("file", file);
+
+  try {
+    const res = await fetch("/api/debt/parse-statement", { method: "POST", body: formData });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to parse statement");
+
+    document.getElementById("debt-form-balance").value = Number(data.total_balance || 0).toFixed(2);
+    document.getElementById("debt-form-apr").value = Number(data.standard_apr || 0);
+    document.getElementById("debt-form-min-pay").value = Number(data.minimum_payment || 0).toFixed(2);
+    if (data.due_date) {
+      document.getElementById("debt-form-start-date").value = data.due_date;
+    }
+
+    const promoList = document.getElementById("debt-promo-tranches-list");
+    promoList.innerHTML = "";
+    (data.promo_tranches || []).forEach(tr => addPromoTrancheRow(tr));
+
+    if (data.issuer_or_card_name) {
+      document.getElementById("debt-new-acc-name").value = data.issuer_or_card_name;
+    }
+
+    statusEl.className = "text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300";
+    statusEl.textContent = data.confidence_notes || "Statement parsed! Review the fields below and tie to an account.";
+    showToast("Statement parsed successfully!");
+  } catch (err) {
+    statusEl.className = "text-[11px] px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300";
+    statusEl.textContent = err.message || "Error parsing statement";
+    showToast(err.message || "Error parsing statement", "error");
+  }
+}
+
+async function submitDebtProfileForm() {
+  const btn = document.getElementById("btn-save-debt-profile");
+  if (btn) btn.disabled = true;
+
+  try {
+    let accountId = parseInt(document.getElementById("debt-form-account").value);
+    if (debtNewAccountMode) {
+      const newName = document.getElementById("debt-new-acc-name").value.trim();
+      const newType = document.getElementById("debt-new-acc-type").value;
+      if (!newName) {
+        throw new Error("Please enter a name for the new liability account.");
+      }
+      const nextId = suggestNextAccountId(newType);
+      const accRes = await fetch("/api/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          account_id: nextId,
+          account_name: newName,
+          type: newType,
+          starting_balance: 0.0,
+          is_hidden: false
+        })
+      });
+      if (!accRes.ok) {
+        const err = await accRes.json();
+        throw new Error(err.detail || "Failed to create liability account");
+      }
+      const createdAcc = await accRes.json();
+      accountId = createdAcc.account_id;
+    }
+
+    const totalBalance = parseFloat(document.getElementById("debt-form-balance").value);
+    const standardApr = parseFloat(document.getElementById("debt-form-apr").value) || 0;
+    const minPayment = parseFloat(document.getElementById("debt-form-min-pay").value);
+    const extraPayment = parseFloat(document.getElementById("debt-form-extra-pay").value) || 0;
+    const startDate = document.getElementById("debt-form-start-date").value;
+    const strategy = document.getElementById("debt-form-strategy").value;
+    const autoRecurring = document.getElementById("debt-form-auto-recurring").checked;
+
+    if (!accountId || isNaN(totalBalance) || isNaN(minPayment) || !startDate) {
+      throw new Error("Please fill Balance, Minimum Payment, Account, and First Payment Date.");
+    }
+
+    const promoTranches = [];
+    document.querySelectorAll("#debt-promo-tranches-list .debt-promo-row").forEach(row => {
+      const bal = parseFloat(row.querySelector(".promo-balance")?.value) || 0;
+      if (bal > 0) {
+        promoTranches.push({
+          label: row.querySelector(".promo-label")?.value.trim() || "Promo",
+          balance: bal,
+          apr: parseFloat(row.querySelector(".promo-apr")?.value) || 0,
+          expires_on: row.querySelector(".promo-expires")?.value || null
+        });
+      }
+    });
+
+    const res = await fetch("/api/debt/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        account_id: accountId,
+        lender_name: document.getElementById("debt-new-acc-name").value.trim() || "",
+        total_balance: totalBalance,
+        standard_apr: standardApr,
+        minimum_payment: minPayment,
+        extra_payment: extraPayment,
+        start_date: startDate,
+        allocation_strategy: strategy,
+        promo_tranches: promoTranches,
+        auto_create_recurring: autoRecurring
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || "Failed to save liability payoff plan");
+    }
+
+    closeModal("modal-debt-profile");
+    showToast(autoRecurring
+      ? "Amortization schedule built & monthly recurring payment synced!"
+      : "Amortization schedule saved!"
+    );
+    await loadDebtProfiles();
+    await loadRecurring();
+    await recalculateAllBalances();
+  } catch (err) {
+    showToast(err.message || "Error saving debt profile", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteDebtProfile(profileId) {
+  const confirmed = await askConfirm(
+    "Delete Liability Payoff Plan?",
+    "Remove this amortization plan and also delete its linked recurring minimum-payment schedule?",
+    "Delete Plan & Schedule"
+  );
+  if (!confirmed) return;
+  try {
+    const res = await fetch(`/api/debt/profiles/${profileId}?delete_recurring=true`, { method: "DELETE" });
+    if (!res.ok) throw new Error("Delete failed");
+    showToast("Liability payoff plan deleted");
+    await loadDebtProfiles();
+    await loadRecurring();
+    await recalculateAllBalances();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function openDebtScheduleModal(profileId, extraOverride = null) {
+  currentScheduleProfileId = profileId;
+  const qs = extraOverride !== null ? `?extra_payment=${encodeURIComponent(extraOverride)}` : "";
+  try {
+    const res = await fetch(`/api/debt/profiles/${profileId}/schedule${qs}`);
+    if (!res.ok) throw new Error("Failed to load amortization schedule");
+    const data = await res.json();
+    const p = data.profile;
+    const amort = data.amortization;
+
+    document.getElementById("schedule-modal-title").textContent = `${p.account_name} (#${p.account_id}) — Amortization`;
+    document.getElementById("schedule-modal-subtitle").textContent = `Balance ${formatCurrency(p.total_balance)} · Std APR ${Number(p.standard_apr).toFixed(2)}% · Min Pay ${formatCurrency(p.minimum_payment)}/mo`;
+    if (extraOverride === null) {
+      document.getElementById("sched-sim-extra").value = Number(data.extra_payment_used || 0);
+    }
+
+    document.getElementById("sched-stat-payoff").textContent = amort.never_pays_off ? "Never (Min <= Interest)" : formatDate(amort.payoff_date);
+    document.getElementById("sched-stat-months").textContent = amort.never_pays_off ? "600+" : `${amort.months_to_payoff} mo`;
+    document.getElementById("sched-stat-interest").textContent = formatCurrency(amort.total_interest);
+
+    const tbody = document.getElementById("debt-schedule-tbody");
+    const rows = amort.schedule || [];
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" class="py-8 text-center text-slate-500 font-sans">No amortization rows generated.</td></tr>`;
+    } else {
+      tbody.innerHTML = rows.map(r => `
+        <tr class="hover:bg-slate-800/40 ${r.notes ? 'bg-amber-500/5' : ''}">
+          <td class="py-2 px-3 text-slate-400">${r.month}</td>
+          <td class="py-2 px-3 text-slate-200 whitespace-nowrap">${r.date}</td>
+          <td class="py-2 px-3 text-right text-white">${formatCurrency(r.payment)}</td>
+          <td class="py-2 px-3 text-right text-emerald-400">${formatCurrency(r.principal)}</td>
+          <td class="py-2 px-3 text-right text-rose-300">${formatCurrency(r.interest)}</td>
+          <td class="py-2 px-3 text-right text-slate-300">${formatCurrency(r.standard_balance)}</td>
+          <td class="py-2 px-3 text-right text-cyan-300">${formatCurrency(r.promo_balance)}</td>
+          <td class="py-2 px-3 text-right font-bold text-white">${formatCurrency(r.ending_balance)}</td>
+          <td class="py-2 px-3 font-sans text-[11px] text-amber-300">${escapeHtml(r.notes || '')}</td>
+        </tr>
+      `).join("");
+    }
+
+    openModal("modal-debt-schedule");
+    lucide.createIcons();
+  } catch (err) {
+    showToast(err.message || "Error loading schedule", "error");
+  }
+}
+
+function simulateDebtScheduleExtra() {
+  if (!currentScheduleProfileId) return;
+  clearTimeout(debtSimTimer);
+  debtSimTimer = setTimeout(() => {
+    const val = parseFloat(document.getElementById("sched-sim-extra")?.value) || 0;
+    openDebtScheduleModal(currentScheduleProfileId, val);
+  }, 220);
+}
+
 
 

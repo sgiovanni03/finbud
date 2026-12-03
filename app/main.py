@@ -40,6 +40,10 @@ from app.database import (
     delete_recurring_rule,
     get_all_settings,
     set_setting,
+    get_all_debt_profiles,
+    get_debt_profile_by_id,
+    upsert_debt_profile,
+    delete_debt_profile,
 )
 from app.auth import (
     init_auth_db,
@@ -1022,5 +1026,113 @@ def api_assistant_chat(req: AssistantChatRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+
+# --- Debt & Liabilities / Amortization / Statement Parser Endpoints ---
+
+class PromoTrancheItem(BaseModel):
+    label: Optional[str] = "Promo Balance"
+    balance: float = 0.0
+    apr: float = 0.0
+    expires_on: Optional[str] = None
+    post_promo_apr: Optional[float] = None
+
+
+class DebtProfileUpsertRequest(BaseModel):
+    account_id: int
+    lender_name: Optional[str] = ""
+    total_balance: float
+    standard_apr: float = 0.0
+    minimum_payment: float
+    extra_payment: float = 0.0
+    start_date: str
+    payment_day: Optional[int] = None
+    allocation_strategy: str = "highest_apr_first"
+    promo_tranches: List[PromoTrancheItem] = []
+    auto_create_recurring: bool = True
+    notes: Optional[str] = ""
+
+
+@app.get("/api/debt/profiles")
+def api_get_debt_profiles():
+    profiles = get_all_debt_profiles()
+    configured_ids = {p["account_id"] for p in profiles}
+    liability_keywords = ("credit card", "loan", "mortgage", "installment", "debt", "liability")
+    all_accs = get_all_accounts()
+    unconfigured = [
+        a for a in all_accs
+        if a["account_id"] not in configured_ids and (
+            any(k in str(a.get("type", "")).lower() for k in liability_keywords)
+            or (200 <= int(a.get("account_id") or 0) <= 299)
+        )
+    ]
+    return {
+        "profiles": profiles,
+        "unconfigured_liabilities": unconfigured,
+    }
+
+
+@app.get("/api/debt/profiles/{profile_id}/schedule")
+def api_get_debt_schedule(profile_id: int, extra_payment: Optional[float] = Query(None)):
+    from app.debt_engine import compute_amortization_schedule
+    profile = get_debt_profile_by_id(profile_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Debt profile not found")
+    sim_extra = float(extra_payment) if extra_payment is not None else float(profile.get("extra_payment") or 0.0)
+    amort = compute_amortization_schedule(
+        total_balance=profile["total_balance"],
+        standard_apr=profile["standard_apr"],
+        minimum_payment=profile["minimum_payment"],
+        start_date_str=profile["start_date"],
+        payment_day=profile.get("payment_day"),
+        promo_tranches=profile.get("promo_tranches") or [],
+        allocation_strategy=profile.get("allocation_strategy") or "highest_apr_first",
+        extra_payment=sim_extra,
+    )
+    return {
+        "profile": profile,
+        "extra_payment_used": sim_extra,
+        "amortization": amort,
+    }
+
+
+@app.post("/api/debt/profiles")
+def api_upsert_debt_profile(req: DebtProfileUpsertRequest):
+    try:
+        payload = req.model_dump()
+        return upsert_debt_profile(payload)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/debt/profiles/{profile_id}")
+def api_delete_debt_profile(profile_id: int, delete_recurring: bool = Query(False)):
+    ok = delete_debt_profile(profile_id, delete_recurring=delete_recurring)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Debt profile not found")
+    return {"success": True, "deleted_id": profile_id}
+
+
+@app.post("/api/debt/parse-statement")
+async def api_parse_debt_statement(file: UploadFile = File(...)):
+    from app.debt_engine import parse_credit_card_statement
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(contents) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Statement file exceeds 15MB limit")
+    try:
+        return parse_credit_card_statement(
+            file_bytes=contents,
+            filename=file.filename or "statement.pdf",
+            mime_type=file.content_type or "",
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
 
 
