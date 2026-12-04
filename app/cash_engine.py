@@ -543,8 +543,20 @@ def calculate_monthly_expense_breakdown(
             if amt > 0:
                 sel_income = round(sel_income + amt, 2)
                 if aid not in acc_inc_map:
-                    acc_inc_map[aid] = {"account_id": aid, "account_name": aname, "account_type": atype, "amount": 0.0, "count": 0}
+                    acc_inc_map[aid] = {
+                        "account_id": aid,
+                        "account_name": aname,
+                        "account_type": atype,
+                        "amount": 0.0,
+                        "recurring_amount": 0.0,
+                        "one_time_amount": 0.0,
+                        "count": 0,
+                    }
                 acc_inc_map[aid]["amount"] = round(acc_inc_map[aid]["amount"] + amt, 2)
+                if is_rec:
+                    acc_inc_map[aid]["recurring_amount"] = round(acc_inc_map[aid]["recurring_amount"] + amt, 2)
+                else:
+                    acc_inc_map[aid]["one_time_amount"] = round(acc_inc_map[aid]["one_time_amount"] + amt, 2)
                 acc_inc_map[aid]["count"] += 1
             elif amt < 0:
                 abs_amt = abs(amt)
@@ -608,6 +620,12 @@ def calculate_monthly_expense_breakdown(
     income_sources = sorted(acc_inc_map.values(), key=lambda x: x["amount"], reverse=True)
     for inc in income_sources:
         inc["pct_of_income"] = round((inc["amount"] / denom) * 100.0, 1)
+        if inc["recurring_amount"] > 0 and inc["one_time_amount"] > 0:
+            inc["flow_kind"] = "Mixed"
+        elif inc["recurring_amount"] > 0:
+            inc["flow_kind"] = "Recurring"
+        else:
+            inc["flow_kind"] = "Scheduled / 1x"
 
     return {
         "selected_month": sel_month_key,

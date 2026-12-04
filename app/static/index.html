@@ -1754,11 +1754,17 @@
 
         <!-- Visual Charts Grid -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <!-- Left: Where Income Goes (Horizontal Category Allocation) -->
+          <!-- Left: Where Income Goes / Income Contributors -->
           <div class="lg:col-span-5 glass-card rounded-2xl p-5 space-y-3">
-            <div>
-              <h3 class="text-sm font-bold text-white">Where Monthly Income Goes</h3>
-              <p class="text-[11px] text-slate-400">Outflow categories vs. remaining surplus</p>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 id="bd-donut-title" class="text-sm font-bold text-white">Where Monthly Income Goes</h3>
+                <p id="bd-donut-subtitle" class="text-[11px] text-slate-400">Outflow categories vs. remaining surplus</p>
+              </div>
+              <div class="flex items-center space-x-1 bg-slate-950/90 border border-slate-800 rounded-xl p-1 text-[11px] shrink-0">
+                <button type="button" onclick="setBreakdownFocusMode('expenses')" id="btn-bd-mode-expenses" class="px-2 py-1 rounded-lg font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 transition">Expenses</button>
+                <button type="button" onclick="setBreakdownFocusMode('income')" id="btn-bd-mode-income" class="px-2 py-1 rounded-lg font-medium text-slate-400 hover:text-white border border-transparent transition">Income</button>
+              </div>
             </div>
             <div class="h-64 relative">
               <canvas id="bdCategoryChart"></canvas>
@@ -1777,22 +1783,26 @@
           </div>
         </div>
 
-        <!-- Ranked Top Income Eaters Table -->
+        <!-- Ranked Top Income Eaters / Contributors Table -->
         <div class="glass-card rounded-2xl overflow-hidden">
-          <div class="p-4 sm:px-6 border-b border-slate-800/80 flex items-center justify-between">
+          <div class="p-4 sm:px-6 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h3 class="text-base font-bold text-white">Top Income Eaters (Ranked by % of Monthly Income)</h3>
+              <h3 id="bd-table-title" class="text-base font-bold text-white">Top Income Eaters (Ranked by % of Monthly Income)</h3>
               <p id="bd-table-subtitle" class="text-xs text-slate-400">Accounts &amp; payments consuming this month's cash inflow</p>
+            </div>
+            <div class="flex items-center space-x-1 bg-slate-950/90 border border-slate-800 rounded-xl p-1 text-[11px] self-start sm:self-auto">
+              <button type="button" onclick="setBreakdownFocusMode('expenses')" id="btn-bd-tbl-expenses" class="px-2.5 py-1 rounded-lg font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 transition">Expenses</button>
+              <button type="button" onclick="setBreakdownFocusMode('income')" id="btn-bd-tbl-income" class="px-2.5 py-1 rounded-lg font-medium text-slate-400 hover:text-white border border-transparent transition">Income Sources</button>
             </div>
           </div>
           <div class="overflow-x-auto custom-scrollbar">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-950/90 text-slate-400 uppercase tracking-wider border-b border-slate-800">
                 <tr>
-                  <th class="py-3 px-4">Account / Payment</th>
+                  <th id="bd-table-col-name" class="py-3 px-4">Account / Payment</th>
                   <th class="py-3 px-4">Category</th>
                   <th class="py-3 px-4">Type</th>
-                  <th class="py-3 px-4 text-right">Monthly Outflow</th>
+                  <th id="bd-table-col-amount" class="py-3 px-4 text-right">Monthly Outflow</th>
                   <th class="py-3 px-4 w-56">% of Monthly Income</th>
                 </tr>
               </thead>
@@ -2584,6 +2594,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261203_breakdown1"></script>
+  <script src="/static/js/app.js?v=20261203_breakdown2"></script>
 </body>
 </html>

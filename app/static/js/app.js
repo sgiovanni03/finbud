@@ -4400,8 +4400,31 @@ async function confirmRemoveSelectedDuplicates() {
 
 // --- Monthly Income & Expense Breakout ---
 let breakdownTrendMonths = 6;
+let breakdownFocusMode = "expenses"; // 'expenses' | 'income'
+let lastBreakdownData = null;
 let bdCategoryChartInstance = null;
 let bdTrendChartInstance = null;
+
+function setBreakdownFocusMode(mode) {
+  breakdownFocusMode = mode === "income" ? "income" : "expenses";
+  const expBtns = [document.getElementById("btn-bd-mode-expenses"), document.getElementById("btn-bd-tbl-expenses")];
+  const incBtns = [document.getElementById("btn-bd-mode-income"), document.getElementById("btn-bd-tbl-income")];
+  expBtns.forEach(b => {
+    if (!b) return;
+    b.className = breakdownFocusMode === "expenses"
+      ? "px-2.5 py-1 rounded-lg font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30 transition"
+      : "px-2.5 py-1 rounded-lg font-medium text-slate-400 hover:text-white border border-transparent transition";
+  });
+  incBtns.forEach(b => {
+    if (!b) return;
+    b.className = breakdownFocusMode === "income"
+      ? "px-2.5 py-1 rounded-lg font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition"
+      : "px-2.5 py-1 rounded-lg font-medium text-slate-400 hover:text-white border border-transparent transition";
+  });
+  if (lastBreakdownData) {
+    renderBreakdownDonutAndTable(lastBreakdownData);
+  }
+}
 
 function ensureBreakdownMonthInitialized() {
   const input = document.getElementById("breakdown-month-input");
@@ -4460,6 +4483,7 @@ async function loadMonthlyBreakdown() {
 }
 
 function renderMonthlyBreakdown(data) {
+  lastBreakdownData = data;
   const sum = data.selected_summary || {};
   document.getElementById("bd-kpi-income").textContent = formatCurrency(sum.total_income || 0);
   document.getElementById("bd-kpi-month-label").textContent = data.selected_label || data.selected_month || "";
@@ -4474,55 +4498,7 @@ function renderMonthlyBreakdown(data) {
   surplusEl.className = `text-2xl font-extrabold font-mono ${surplus >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
   document.getElementById("bd-kpi-surplus-badge").textContent = surplus >= 0 ? "Remaining free cash" : "Monthly cash shortfall";
 
-  // 1. Category Doughnut / Allocation Chart
-  const catCtx = document.getElementById("bdCategoryChart")?.getContext("2d");
-  if (catCtx) {
-    if (bdCategoryChartInstance) bdCategoryChartInstance.destroy();
-    const cats = (data.category_breakdown || []).slice(0, 7);
-    const labels = cats.map(c => `${c.category} (${c.pct_of_income}%)`);
-    const values = cats.map(c => c.amount);
-    const palette = ["#f43f5e", "#fb923c", "#facc15", "#c084fc", "#38bdf8", "#818cf8", "#94a3b8"];
-    const colors = cats.map((_, i) => palette[i % palette.length]);
-
-    if (surplus > 0) {
-      const surPct = sum.total_income > 0 ? ((surplus / sum.total_income) * 100).toFixed(1) : "0";
-      labels.push(`Free Surplus (${surPct}%)`);
-      values.push(surplus);
-      colors.push("#00f0ff");
-    }
-
-    bdCategoryChartInstance = new Chart(catCtx, {
-      type: "doughnut",
-      data: {
-        labels: labels.length ? labels : ["No Activity"],
-        datasets: [{
-          data: values.length ? values : [1],
-          backgroundColor: colors.length ? colors : ["#1e293b"],
-          borderColor: "#030612",
-          borderWidth: 2
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        cutout: "62%",
-        plugins: {
-          legend: {
-            position: "right",
-            labels: { color: "#cbd5e1", font: { size: 11, family: "Inter" }, boxWidth: 10, padding: 10 }
-          },
-          tooltip: {
-            backgroundColor: "rgba(4, 8, 20, 0.96)",
-            borderColor: "rgba(0, 240, 255, 0.35)",
-            borderWidth: 1,
-            callbacks: {
-              label: (ctx) => ` ${ctx.label}: ${formatCurrency(ctx.raw)}`
-            }
-          }
-        }
-      }
-    });
-  }
+  renderBreakdownDonutAndTable(data);
 
   // 2. Multi-Month Income vs Expenses Trend Chart
   const trendCtx = document.getElementById("bdTrendChart")?.getContext("2d");
@@ -4608,48 +4584,137 @@ function renderMonthlyBreakdown(data) {
     });
   }
 
-  // 3. Ranked Top Income Eaters Table
-  const tbody = document.getElementById("bd-accounts-tbody");
-  const accs = data.account_breakdown || [];
-  document.getElementById("bd-table-subtitle").textContent = `${accs.length} expense/payment accounts in ${data.selected_label || data.selected_month}`;
+  lucide.createIcons();
+}
 
-  if (accs.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-500">No outflows found for this month.</td></tr>`;
-  } else {
-    tbody.innerHTML = accs.map(a => {
-      const pct = Math.min(100, Math.max(0, parseFloat(a.pct_of_income) || 0));
-      const kindBadge = a.flow_kind === "Recurring"
-        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Recurring</span>`
-        : a.flow_kind === "Mixed"
-          ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30">Mixed</span>`
-          : `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">Scheduled / 1x</span>`;
-      return `
-        <tr class="hover:bg-slate-800/40 transition">
-          <td class="py-2.5 px-4">
-            <button type="button" onclick="openAccountDetail(${a.account_id})" class="font-semibold text-white hover:text-emerald-300 transition text-left">
-              #${a.account_id} · ${escapeHtml(a.account_name)}
-            </button>
-            <div class="text-[10px] text-slate-400">${a.count} payment${a.count > 1 ? 's' : ''}</div>
-          </td>
-          <td class="py-2.5 px-4">
-            <span class="px-2 py-0.5 rounded text-[11px] font-medium ${getCategoryBadgeStyle(a.account_type)}">${escapeHtml(a.account_type)}</span>
-          </td>
-          <td class="py-2.5 px-4">${kindBadge}</td>
-          <td class="py-2.5 px-4 text-right font-mono font-bold text-rose-400">-${formatCurrency(a.amount)}</td>
-          <td class="py-2.5 px-4">
-            <div class="flex items-center space-x-2">
-              <div class="flex-1 h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
-                <div class="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400" style="width: ${pct}%"></div>
-              </div>
-              <span class="font-mono text-[11px] font-semibold text-slate-200 w-12 text-right">${a.pct_of_income}%</span>
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join("");
+function renderBreakdownDonutAndTable(data) {
+  const sum = data.selected_summary || {};
+  const surplus = sum.net_surplus || 0;
+  const isIncomeMode = breakdownFocusMode === "income";
+
+  // Update Titles & Table Headers
+  document.getElementById("bd-donut-title").textContent = isIncomeMode
+    ? "Where Monthly Income Comes From"
+    : "Where Monthly Income Goes";
+  document.getElementById("bd-donut-subtitle").textContent = isIncomeMode
+    ? "Inflow sources contributing to this month's cash"
+    : "Outflow categories vs. remaining surplus";
+
+  document.getElementById("bd-table-title").textContent = isIncomeMode
+    ? "Top Income Contributors (Ranked by % of Monthly Income)"
+    : "Top Income Eaters (Ranked by % of Monthly Income)";
+  document.getElementById("bd-table-col-name").textContent = isIncomeMode ? "Account / Income Source" : "Account / Payment";
+  document.getElementById("bd-table-col-amount").textContent = isIncomeMode ? "Monthly Inflow" : "Monthly Outflow";
+
+  // 1. Doughnut Chart
+  const catCtx = document.getElementById("bdCategoryChart")?.getContext("2d");
+  if (catCtx) {
+    if (bdCategoryChartInstance) bdCategoryChartInstance.destroy();
+    let labels = [];
+    let values = [];
+    let colors = [];
+
+    if (isIncomeMode) {
+      const srcs = (data.income_sources || []).slice(0, 8);
+      const incPalette = ["#00f0ff", "#10b981", "#38bdf8", "#a78bfa", "#2dd4bf", "#818cf8", "#34d399", "#94a3b8"];
+      labels = srcs.map(s => `${s.account_name} (${s.pct_of_income}%)`);
+      values = srcs.map(s => s.amount);
+      colors = srcs.map((_, i) => incPalette[i % incPalette.length]);
+    } else {
+      const cats = (data.category_breakdown || []).slice(0, 7);
+      const expPalette = ["#f43f5e", "#fb923c", "#facc15", "#c084fc", "#38bdf8", "#818cf8", "#94a3b8"];
+      labels = cats.map(c => `${c.category} (${c.pct_of_income}%)`);
+      values = cats.map(c => c.amount);
+      colors = cats.map((_, i) => expPalette[i % expPalette.length]);
+      if (surplus > 0) {
+        const surPct = sum.total_income > 0 ? ((surplus / sum.total_income) * 100).toFixed(1) : "0";
+        labels.push(`Free Surplus (${surPct}%)`);
+        values.push(surplus);
+        colors.push("#00f0ff");
+      }
+    }
+
+    bdCategoryChartInstance = new Chart(catCtx, {
+      type: "doughnut",
+      data: {
+        labels: labels.length ? labels : ["No Activity"],
+        datasets: [{
+          data: values.length ? values : [1],
+          backgroundColor: colors.length ? colors : ["#1e293b"],
+          borderColor: "#030612",
+          borderWidth: 2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "62%",
+        plugins: {
+          legend: {
+            position: "right",
+            labels: { color: "#cbd5e1", font: { size: 11, family: "Inter" }, boxWidth: 10, padding: 10 }
+          },
+          tooltip: {
+            backgroundColor: "rgba(4, 8, 20, 0.96)",
+            borderColor: "rgba(0, 240, 255, 0.35)",
+            borderWidth: 1,
+            callbacks: {
+              label: (ctx) => ` ${ctx.label}: ${formatCurrency(ctx.raw)}`
+            }
+          }
+        }
+      }
+    });
   }
 
-  lucide.createIcons();
+  // 2. Ranked Table
+  const tbody = document.getElementById("bd-accounts-tbody");
+  const rows = isIncomeMode ? (data.income_sources || []) : (data.account_breakdown || []);
+  document.getElementById("bd-table-subtitle").textContent = isIncomeMode
+    ? `${rows.length} income/inflow account${rows.length === 1 ? '' : 's'} in ${data.selected_label || data.selected_month}`
+    : `${rows.length} expense/payment account${rows.length === 1 ? '' : 's'} in ${data.selected_label || data.selected_month}`;
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-500">${isIncomeMode ? 'No income inflows found for this month.' : 'No outflows found for this month.'}</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows.map(a => {
+    const pct = Math.min(100, Math.max(0, parseFloat(a.pct_of_income) || 0));
+    const kindBadge = a.flow_kind === "Recurring"
+      ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Recurring</span>`
+      : a.flow_kind === "Mixed"
+        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30">Mixed</span>`
+        : `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">Scheduled / 1x</span>`;
+    const amtText = isIncomeMode ? `+${formatCurrency(a.amount)}` : `-${formatCurrency(a.amount)}`;
+    const amtColor = isIncomeMode ? "text-emerald-400" : "text-rose-400";
+    const barGrad = isIncomeMode ? "from-cyan-400 to-emerald-400" : "from-rose-500 to-amber-400";
+    const unitLabel = isIncomeMode ? "deposit" : "payment";
+
+    return `
+      <tr class="hover:bg-slate-800/40 transition">
+        <td class="py-2.5 px-4">
+          <button type="button" onclick="openAccountDetail(${a.account_id})" class="font-semibold text-white hover:text-emerald-300 transition text-left">
+            #${a.account_id} · ${escapeHtml(a.account_name)}
+          </button>
+          <div class="text-[10px] text-slate-400">${a.count} ${unitLabel}${a.count > 1 ? 's' : ''}</div>
+        </td>
+        <td class="py-2.5 px-4">
+          <span class="px-2 py-0.5 rounded text-[11px] font-medium ${getCategoryBadgeStyle(a.account_type)}">${escapeHtml(a.account_type)}</span>
+        </td>
+        <td class="py-2.5 px-4">${kindBadge}</td>
+        <td class="py-2.5 px-4 text-right font-mono font-bold ${amtColor}">${amtText}</td>
+        <td class="py-2.5 px-4">
+          <div class="flex items-center space-x-2">
+            <div class="flex-1 h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+              <div class="h-full rounded-full bg-gradient-to-r ${barGrad}" style="width: ${pct}%"></div>
+            </div>
+            <span class="font-mono text-[11px] font-semibold text-slate-200 w-12 text-right">${a.pct_of_income}%</span>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("");
 }
 
 
