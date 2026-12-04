@@ -1,6 +1,7 @@
 import os
 import hmac
 import html
+import json
 import hashlib
 import secrets
 from fastapi import FastAPI, HTTPException, UploadFile, File, Query, Response, Request, Form
@@ -1013,6 +1014,25 @@ def api_download_template():
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=finbud_template.xlsx"}
     )
+
+
+@app.get("/api/export/ai-briefing")
+def api_export_ai_briefing(
+    format: str = Query("md"),
+    horizon_days: int = Query(180),
+    download: bool = Query(False),
+):
+    from app.assistant import build_ai_briefing_payload, format_ai_briefing_markdown
+    fmt = (format or "md").strip().lower()
+    if fmt == "json":
+        payload = build_ai_briefing_payload(horizon_days=horizon_days)
+        content = json.dumps(payload, indent=2)
+        headers = {"Content-Disposition": "attachment; filename=finbud_ai_snapshot.json"} if download else {}
+        return Response(content=content, media_type="application/json", headers=headers)
+
+    md_text = format_ai_briefing_markdown(horizon_days=horizon_days)
+    headers = {"Content-Disposition": "attachment; filename=finbud_ai_briefing.md"} if download else {}
+    return Response(content=md_text, media_type="text/markdown; charset=utf-8", headers=headers)
 
 
 # --- AI Financial Assistant (Read-Only, Tenant-Isolated) ---

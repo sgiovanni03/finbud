@@ -12,8 +12,9 @@ from app.database import (
     get_all_accounts,
     get_transactions,
     get_recurring_rules,
+    get_all_debt_profiles,
 )
-from app.cash_engine import calculate_cash_projection
+from app.cash_engine import calculate_cash_projection, calculate_monthly_expense_breakdown
 
 DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
 
@@ -261,3 +262,186 @@ def ask_finbud_assistant(
         "reply": reply_text,
         "model": used_model,
     }
+
+
+def build_ai_briefing_payload(horizon_days: int = 180) -> Dict[str, Any]:
+    """
+    Generates a comprehensive, pre-aggregated, privacy-safe JSON snapshot
+    designed for external AI agents (Gemini, Claude, ChatGPT).
+    """
+    today = date.today()
+    days = max(30, min(365, int(horizon_days or 180)))
+    today_str = today.strftime("%Y-%m-%d")
+    target_str = (today + timedelta(days=days)).strftime("%Y-%m-%d")
+
+    proj = calculate_cash_projection(
+        start_date_str=today_str,
+        target_date_str=target_str,
+        include_recurring=True,
+        include_hidden=False,
+    )
+    breakdown = calculate_monthly_expense_breakdown(
+        month_str=today.strftime("%Y-%m"),
+        months_trend=12,
+        include_settled=True,
+        include_recurring=True,
+        include_hidden=False,
+    )
+    accounts = get_all_accounts()
+    recurring = [r for r in get_recurring_rules() if r.get("active")]
+    debts = get_all_debt_profiles()
+    pending_txs = get_transactions(status="pending", order_by="date", order_dir="asc", limit=1000)
+
+    upcoming_txs = [
+        {
+            "date": t["transaction_date"],
+            "account": f"#{t['account_id']} {t.get('account_name') or ''}".strip(),
+            "type": t.get("account_type") or "",
+            "amount": round(float(t.get("transaction_amount") or 0.0), 2),
+            "description": t.get("description") or "",
+            "recurring": bool(t.get("recurring_rule_id")),
+        }
+        for t in pending_txs
+        if not t.get("account_is_hidden") and today_str <= (t.get("transaction_date") or "") <= target_str
+    ]
+
+    return {
+        "generated_on": today_str,
+        "horizon_days": days,
+        "forecast_summary": proj.get("summary", {}),
+        "current_month_breakdown": breakdown.get("selected_summary", {}),
+        "current_month_income_sources": breakdown.get("income_sources", []),
+        "current_month_top_expenses": breakdown.get("account_breakdown", []),
+        "twelve_month_trend": breakdown.get("monthly_trend", []),
+        "debt_payoff_plans": [
+            {
+                "account": f"#{d['account_id']} {d.get('account_name', '')}".strip(),
+                "balance": d["total_balance"],
+                "standard_apr": d["standard_apr"],
+                "minimum_payment": d["minimum_payment"],
+                "extra_payment": d["extra_payment"],
+                "payoff_date": d["payoff_date"],
+                "months_to_payoff": d["months_to_payoff"],
+                "total_interest": d["total_interest"],
+                "promo_tranches": d.get("promo_tranches", []),
+            }
+            for d in debts
+        ],
+        "active_recurring_rules": [
+            {
+                "description": r.get("description") or "Recurring",
+                "account": f"#{r['account_id']} {r.get('account_name', '')}".strip(),
+                "amount": r["amount"],
+                "frequency": r["frequency"],
+                "start_date": r["start_date"],
+                "end_date": r.get("end_date"),
+            }
+            for r in recurring
+        ],
+        "accounts": [
+            {
+                "account_id": a["account_id"],
+                "name": a["account_name"],
+                "type": a.get("type", ""),
+                "starting_balance": a.get("starting_balance", 0.0),
+                "pending_net": a.get("total_amount", 0.0),
+                "hidden": bool(a.get("is_hidden")),
+            }
+            for a in accounts
+        ],
+        "upcoming_pending_transactions": upcoming_txs,
+    }
+
+
+def format_ai_briefing_markdown(horizon_days: int = 180) -> str:
+    data = build_ai_briefing_payload(horizon_days=horizon_days)
+    fs = data["forecast_summary"]
+    cm = data["current_month_breakdown"]
+
+    lines = [
+        f"# FinBud Financial Briefing (Generated {data['generated_on']} · {data['horizon_days']}-Day Horizon)",
+        "",
+        "## Suggested Prompt for Gemini / AI Advisor",
+        "> Act as my personal CFO. Using the verified numbers and upcoming transactions below, analyze my cash flow, highlight any cash-crunch dates, identify recurring expenses eating into my income, and recommend concrete actions to increase free cash flow or pay off debt faster.",
+        "",
+        "## 1. Cash Position & Forecast Summary",
+        f"- **Window**: `{fs.get('start_date')}` to `{fs.get('target_date')}`",
+        f"- **Base Cash Reserves**: `${fs.get('base_reserves', 0):,.2f}`",
+        f"- **Starting Cash (Anchor Date)**: `${fs.get('starting_cash', 0):,.2f}`",
+        f"- **Projected Cash at Horizon**: `${fs.get('projected_cash_on_hand', 0):,.2f}`",
+        f"- **Net Window Flow**: `${fs.get('net_cash_flow', 0):+,.2f}` (`+${fs.get('total_inflows', 0):,.2f}` in / `-${fs.get('total_outflows', 0):,.2f}` out)",
+        f"- **Lowest Cash Dip**: `${fs.get('min_cash_balance', 0):,.2f}` on `{fs.get('min_cash_date')}`",
+        "",
+        "## 2. Current Month Cash Allocation",
+        f"- **Income**: `${cm.get('total_income', 0):,.2f}`",
+        f"- **Total Outflows**: `${cm.get('total_expenses', 0):,.2f}` (**{cm.get('pct_consumed', 0)}%** of income consumed)",
+        f"- **Recurring Outflows**: `${cm.get('recurring_expenses', 0):,.2f}` | **Scheduled / 1x**: `${cm.get('one_time_expenses', 0):,.2f}`",
+        f"- **Free Surplus**: `${cm.get('net_surplus', 0):+,.2f}`",
+        "",
+        "### Top Income Sources (Current Month)",
+        "| Account | Category | Type | Amount | % of Income |",
+        "| :--- | :--- | :--- | ---: | ---: |",
+    ]
+    for s in data["current_month_income_sources"][:15]:
+        lines.append(f"| {s['account_name']} (#{s['account_id']}) | {s['account_type']} | {s['flow_kind']} | +${s['amount']:,.2f} | {s['pct_of_income']}% |")
+
+    lines.extend([
+        "",
+        "### Top Income Eaters / Expenses (Current Month)",
+        "| Account | Category | Type | Amount | % of Income |",
+        "| :--- | :--- | :--- | ---: | ---: |",
+    ])
+    for e in data["current_month_top_expenses"][:25]:
+        lines.append(f"| {e['account_name']} (#{e['account_id']}) | {e['account_type']} | {e['flow_kind']} | -${e['amount']:,.2f} | {e['pct_of_income']}% |")
+
+    lines.extend([
+        "",
+        "## 3. 12-Month Income vs. Expense Trend",
+        "| Month | Income | Recurring Exp | Scheduled/1x Exp | Total Exp | Surplus | % Consumed |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
+    for m in data["twelve_month_trend"]:
+        lines.append(
+            f"| {m['label']} | ${m['income']:,.2f} | ${m['recurring_expenses']:,.2f} | "
+            f"${m['one_time_expenses']:,.2f} | ${m['total_expenses']:,.2f} | ${m['net_surplus']:+,.2f} | {m['pct_consumed']}% |"
+        )
+
+    if data["debt_payoff_plans"]:
+        lines.extend([
+            "",
+            "## 4. Debt & Promo APR Payoff Plans",
+            "| Account | Balance | Std APR | Min Pay | Payoff Date | Total Interest | Promos |",
+            "| :--- | ---: | ---: | ---: | :--- | ---: | :--- |",
+        ])
+        for d in data["debt_payoff_plans"]:
+            promos = ", ".join(
+                f"{p.get('label','Promo')} ({p.get('apr',0)}% on ${float(p.get('balance',0)):,.2f} exp {p.get('expires_on','N/A')})"
+                for p in (d.get("promo_tranches") or [])
+            ) or "None"
+            lines.append(
+                f"| {d['account']} | ${d['balance']:,.2f} | {d['standard_apr']}% | ${d['minimum_payment']:,.2f} | "
+                f"{d['payoff_date'] or 'N/A'} | ${d['total_interest']:,.2f} | {promos} |"
+            )
+
+    if data["active_recurring_rules"]:
+        lines.extend([
+            "",
+            "## 5. Active Recurring Rules",
+            "| Description | Account | Amount | Frequency | Start -> End |",
+            "| :--- | :--- | ---: | :--- | :--- |",
+        ])
+        for r in data["active_recurring_rules"]:
+            lines.append(f"| {r['description']} | {r['account']} | ${r['amount']:+,.2f} | {r['frequency']} | {r['start_date']} -> {r.get('end_date') or 'Ongoing'} |")
+
+    lines.extend([
+        "",
+        f"## 6. Upcoming Pending Transactions (Next {data['horizon_days']} Days — {len(data['upcoming_pending_transactions'])} entries)",
+        "| Date | Account | Type | Amount | Description |",
+        "| :--- | :--- | :--- | ---: | :--- |",
+    ])
+    for t in data["upcoming_pending_transactions"]:
+        desc = str(t["description"]).replace("|", "/").replace("\n", " ")
+        lines.append(f"| {t['date']} | {t['account']} | {t['type']} | ${t['amount']:+,.2f} | {desc} |")
+
+    return "\n".join(lines)
+

@@ -3514,6 +3514,7 @@ function buildCommandPaletteCatalog(query) {
     { category: "Actions", icon: "refresh-cw", label: "Recalculate All Balances", hint: "Sync reserves & projections", run: () => recalculateAllBalances().then(() => showToast("All balances recalculated")) },
     { category: "Actions", icon: "settings", label: "Cash Forecast Settings", hint: "Base reserves & baseline date", run: () => openSettingsModal() },
     { category: "Actions", icon: "download", label: "Export Full Ledger to Excel (.xlsx)", hint: "Download backup", run: () => exportTransactionsExcel() },
+    { category: "AI Assistant", icon: "copy", label: "Copy AI Financial Briefing for Gemini", hint: "Copy .md summary + prompt", run: () => copyAiBriefingToClipboard() },
     { category: "Navigation", icon: "line-chart", label: "Go to Cash Flow Forecast", hint: "Trajectory & daily accumulator", run: () => switchTab('forecast') },
     { category: "Navigation", icon: "receipt", label: "Go to Transactions Ledger", hint: "Filter & bulk reconcile", run: () => switchTab('transactions') },
     { category: "Navigation", icon: "layers", label: "Go to Chart of Accounts", hint: "Grouped & flat views", run: () => switchTab('accounts') },
@@ -4716,6 +4717,26 @@ function renderBreakdownDonutAndTable(data) {
     `;
   }).join("");
 }
+
+// --- Export for External AI Agent (.md / .json / Clipboard) ---
+async function copyAiBriefingToClipboard() {
+  const days = document.getElementById("ai-export-horizon")?.value || "180";
+  try {
+    const res = await fetch(`/api/export/ai-briefing?format=md&horizon_days=${encodeURIComponent(days)}`);
+    if (!res.ok) throw new Error("Failed to generate AI briefing");
+    const md = await res.text();
+    await navigator.clipboard.writeText(md);
+    showToast(`AI Financial Briefing (${days}d) copied! Paste straight into Gemini.`);
+  } catch (err) {
+    showToast(err.message || "Unable to copy AI briefing", "error");
+  }
+}
+
+function downloadAiBriefing(fmt = "md") {
+  const days = document.getElementById("ai-export-horizon")?.value || "180";
+  window.location.href = `/api/export/ai-briefing?format=${encodeURIComponent(fmt)}&horizon_days=${encodeURIComponent(days)}&download=true`;
+}
+
 
 
 

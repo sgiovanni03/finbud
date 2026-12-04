@@ -1404,6 +1404,38 @@
                 <span>Export Full Ledger to Excel (.xlsx)</span>
               </button>
             </div>
+
+            <!-- Export for External AI Agent (Gemini / Claude / ChatGPT) -->
+            <div class="pt-4 border-t border-slate-800/80 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h4 class="text-xs font-bold text-white flex items-center space-x-1.5">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5 text-cyan-400"></i>
+                    <span>Export for AI Advisor (Gemini / Gem)</span>
+                  </h4>
+                  <p class="text-[11px] text-slate-400">Pre-verified totals, 12M trend &amp; upcoming transactions in clean AI-ready format.</p>
+                </div>
+                <select id="ai-export-horizon" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none">
+                  <option value="90">Next 90 Days</option>
+                  <option value="180" selected>Next 180 Days</option>
+                  <option value="365">Next 365 Days</option>
+                </select>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button type="button" onclick="copyAiBriefingToClipboard()" class="flex items-center justify-center space-x-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 font-semibold py-2.5 px-3 rounded-xl text-xs border border-cyan-500/30 transition">
+                  <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                  <span>Copy AI Briefing</span>
+                </button>
+                <button type="button" onclick="downloadAiBriefing('md')" class="flex items-center justify-center space-x-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-semibold py-2.5 px-3 rounded-xl text-xs border border-slate-800 transition">
+                  <i data-lucide="file-text" class="w-3.5 h-3.5 text-emerald-400"></i>
+                  <span>Download .MD</span>
+                </button>
+                <button type="button" onclick="downloadAiBriefing('json')" class="flex items-center justify-center space-x-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-semibold py-2.5 px-3 rounded-xl text-xs border border-slate-800 transition">
+                  <i data-lucide="braces" class="w-3.5 h-3.5 text-purple-400"></i>
+                  <span>Download .JSON</span>
+                </button>
+              </div>
+            </div>
           </div>
 
         </div>
@@ -2594,6 +2626,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261203_breakdown2"></script>
+  <script src="/static/js/app.js?v=20261203_aibriefing1"></script>
 </body>
 </html>
