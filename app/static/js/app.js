@@ -4316,5 +4316,37 @@ function simulateDebtScheduleExtra() {
   }, 220);
 }
 
+async function runDeduplicateTransactions() {
+  try {
+    const prevRes = await fetch("/api/transactions/duplicates");
+    if (!prevRes.ok) throw new Error("Failed to scan for duplicate transactions");
+    const prev = await prevRes.json();
+    if (!prev.total_extra_rows || prev.total_extra_rows === 0) {
+      showToast("No exact duplicate pending transactions found!");
+      return;
+    }
+
+    const breakdown = (prev.by_account || [])
+      .map(a => `#${a.account_id} ${a.account_name} (${a.extra_rows})`)
+      .join(", ");
+
+    const confirmed = await askConfirm(
+      `Remove ${prev.total_extra_rows} Exact Duplicate${prev.total_extra_rows > 1 ? 's' : ''}?`,
+      `Found ${prev.total_extra_rows} exact duplicate pending entries across: ${breakdown}. Keep 1 copy of each and delete the duplicates?`,
+      `Remove ${prev.total_extra_rows} Duplicates`
+    );
+    if (!confirmed) return;
+
+    const res = await fetch("/api/transactions/deduplicate", { method: "POST" });
+    if (!res.ok) throw new Error("Failed to remove duplicates");
+    const data = await res.json();
+    showToast(`Removed ${data.deleted_count} exact duplicate transactions!`);
+    await recalculateAllBalances();
+  } catch (err) {
+    showToast(err.message || "Error removing duplicates", "error");
+  }
+}
+
+
 
 

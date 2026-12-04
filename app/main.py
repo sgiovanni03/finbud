@@ -44,6 +44,8 @@ from app.database import (
     get_debt_profile_by_id,
     upsert_debt_profile,
     delete_debt_profile,
+    preview_exact_duplicate_transactions,
+    remove_exact_duplicate_transactions,
 )
 from app.auth import (
     init_auth_db,
@@ -1139,6 +1141,18 @@ async def api_parse_debt_statement(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/api/transactions/duplicates")
+def api_preview_duplicate_transactions():
+    return preview_exact_duplicate_transactions()
+
+
+@app.post("/api/transactions/deduplicate")
+def api_remove_duplicate_transactions():
+    deleted = remove_exact_duplicate_transactions()
+    return {"success": True, "deleted_count": deleted}
+
 
 
 

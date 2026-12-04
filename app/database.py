@@ -1352,3 +1352,52 @@ def delete_debt_profile(profile_id: int, delete_recurring: bool = False) -> bool
     return affected > 0
 
 
+# --- Exact Duplicate Pending Transactions Cleanup ---
+
+def preview_exact_duplicate_transactions() -> Dict[str, Any]:
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT g.account_id,
+               COALESCE(a.account_name, 'Account ' || g.account_id) as account_name,
+               COUNT(*) as duplicate_groups,
+               SUM(g.cnt - 1) as extra_rows
+        FROM (
+            SELECT account_id, transaction_date, transaction_amount, COALESCE(description, '') as d, COUNT(*) as cnt
+            FROM transactions
+            WHERE COALESCE(status, 'pending') = 'pending'
+            GROUP BY account_id, transaction_date, transaction_amount, COALESCE(description, '')
+            HAVING COUNT(*) > 1
+        ) g
+        LEFT JOIN accounts a ON g.account_id = a.account_id
+        GROUP BY g.account_id, a.account_name
+        ORDER BY extra_rows DESC, g.account_id ASC
+    """).fetchall()
+    conn.close()
+    by_account = [dict(r) for r in rows]
+    total_extra = sum(int(r["extra_rows"] or 0) for r in by_account)
+    return {
+        "total_extra_rows": total_extra,
+        "by_account": by_account,
+    }
+
+
+def remove_exact_duplicate_transactions() -> int:
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        DELETE FROM transactions
+        WHERE COALESCE(status, 'pending') = 'pending'
+          AND transaction_id NOT IN (
+              SELECT MIN(transaction_id)
+              FROM transactions
+              WHERE COALESCE(status, 'pending') = 'pending'
+              GROUP BY account_id, transaction_date, transaction_amount, COALESCE(description, '')
+          )
+    """)
+    deleted = cur.rowcount
+    conn.commit()
+    conn.close()
+    return int(deleted or 0)
+
+
+
