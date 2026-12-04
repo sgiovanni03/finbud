@@ -746,6 +746,19 @@ def api_get_transactions(
         offset=offset
     )
 
+class DeduplicateRequest(BaseModel):
+    transaction_ids: Optional[List[int]] = None
+
+@app.get("/api/transactions/duplicates")
+def api_preview_duplicate_transactions():
+    return preview_exact_duplicate_transactions()
+
+@app.post("/api/transactions/deduplicate")
+def api_remove_duplicate_transactions(req: Optional[DeduplicateRequest] = None):
+    ids = req.transaction_ids if req else None
+    deleted = remove_exact_duplicate_transactions(ids)
+    return {"success": True, "deleted_count": deleted}
+
 @app.get("/api/transactions/{transaction_id}")
 def api_get_transaction(transaction_id: int):
     tx = get_transaction_by_id(transaction_id)
@@ -1141,22 +1154,6 @@ async def api_parse_debt_statement(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
-
-
-class DeduplicateRequest(BaseModel):
-    transaction_ids: Optional[List[int]] = None
-
-
-@app.get("/api/transactions/duplicates")
-def api_preview_duplicate_transactions():
-    return preview_exact_duplicate_transactions()
-
-
-@app.post("/api/transactions/deduplicate")
-def api_remove_duplicate_transactions(req: Optional[DeduplicateRequest] = None):
-    ids = req.transaction_ids if req else None
-    deleted = remove_exact_duplicate_transactions(ids)
-    return {"success": True, "deleted_count": deleted}
 
 
 
