@@ -2396,6 +2396,50 @@
     </div>
   </div>
 
+  <!-- Modal: Duplicate Transactions Preview -->
+  <div id="modal-duplicates-preview" onclick="if(event.target===this) closeModal('modal-duplicates-preview')" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 hidden">
+    <div class="glass-card rounded-t-3xl sm:rounded-2xl max-w-3xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90dvh] flex flex-col view-animate">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
+        <div>
+          <h3 class="text-base font-bold text-white">Review Exact Duplicate Transactions</h3>
+          <p id="dup-preview-subtitle" class="text-[11px] text-slate-400">One original copy of each group will be kept. Uncheck any row you want to keep.</p>
+        </div>
+        <button onclick="closeModal('modal-duplicates-preview')" class="text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div id="dup-preview-summary" class="flex flex-wrap gap-2 text-xs shrink-0"></div>
+
+      <div class="overflow-auto flex-1 custom-scrollbar rounded-xl border border-slate-800/80">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-950 text-slate-400 uppercase tracking-wider sticky top-0 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3 w-10 text-center">
+                <input type="checkbox" id="dup-select-all" checked onchange="toggleAllDuplicateRows(this.checked)" class="rounded border-slate-600 bg-slate-900 text-amber-500 focus:ring-0">
+              </th>
+              <th class="py-2.5 px-3">Date</th>
+              <th class="py-2.5 px-3">Account</th>
+              <th class="py-2.5 px-3 text-right">Amount</th>
+              <th class="py-2.5 px-3">Description / Memo</th>
+            </tr>
+          </thead>
+          <tbody id="dup-preview-tbody" class="divide-y divide-slate-800/70 font-mono text-slate-200"></tbody>
+        </table>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-slate-800 shrink-0">
+        <span id="dup-selected-count" class="text-xs text-slate-400">0 selected for removal</span>
+        <div class="flex items-center space-x-2">
+          <button onclick="closeModal('modal-duplicates-preview')" class="px-4 py-2 text-xs text-slate-400 hover:text-white bg-slate-800 rounded-xl">Cancel</button>
+          <button onclick="confirmRemoveSelectedDuplicates()" id="btn-confirm-dedup" class="px-4 py-2 text-xs font-bold bg-rose-500 hover:bg-rose-400 text-white rounded-xl shadow-md">
+            Delete Selected Duplicates
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div id="toast" class="fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 glass-card border border-slate-700/80 text-white px-4 py-3 rounded-2xl shadow-2xl flex items-center space-x-3 text-xs hidden transition-all duration-300">
     <i data-lucide="info" id="toast-icon" class="w-4 h-4 text-emerald-400 shrink-0"></i>
@@ -2403,6 +2447,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261203_dedup1"></script>
+  <script src="/static/js/app.js?v=20261203_dedup2"></script>
 </body>
 </html>

@@ -1372,16 +1372,36 @@ def preview_exact_duplicate_transactions() -> Dict[str, Any]:
         GROUP BY g.account_id, a.account_name
         ORDER BY extra_rows DESC, g.account_id ASC
     """).fetchall()
+
+    dup_rows = conn.execute("""
+        SELECT t.transaction_id, t.account_id,
+               COALESCE(a.account_name, 'Account ' || t.account_id) as account_name,
+               t.transaction_date, t.transaction_amount, COALESCE(t.description, '') as description
+        FROM transactions t
+        LEFT JOIN accounts a ON t.account_id = a.account_id
+        WHERE COALESCE(t.status, 'pending') = 'pending'
+          AND t.transaction_id NOT IN (
+              SELECT MIN(transaction_id)
+              FROM transactions
+              WHERE COALESCE(status, 'pending') = 'pending'
+              GROUP BY account_id, transaction_date, transaction_amount, COALESCE(description, '')
+          )
+        ORDER BY t.transaction_date ASC, t.account_id ASC, t.transaction_id ASC
+    """).fetchall()
     conn.close()
     by_account = [dict(r) for r in rows]
-    total_extra = sum(int(r["extra_rows"] or 0) for r in by_account)
+    duplicate_rows = [dict(r) for r in dup_rows]
+    total_extra = len(duplicate_rows)
     return {
         "total_extra_rows": total_extra,
         "by_account": by_account,
+        "duplicate_rows": duplicate_rows,
     }
 
 
-def remove_exact_duplicate_transactions() -> int:
+def remove_exact_duplicate_transactions(transaction_ids: Optional[List[int]] = None) -> int:
+    if transaction_ids is not None:
+        return bulk_delete_transactions([int(tid) for tid in transaction_ids])
     conn = get_db()
     cur = conn.cursor()
     cur.execute("""

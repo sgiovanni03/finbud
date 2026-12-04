@@ -4316,6 +4316,8 @@ function simulateDebtScheduleExtra() {
   }, 220);
 }
 
+let duplicatePreviewRows = [];
+
 async function runDeduplicateTransactions() {
   try {
     const prevRes = await fetch("/api/transactions/duplicates");
@@ -4326,20 +4328,65 @@ async function runDeduplicateTransactions() {
       return;
     }
 
-    const breakdown = (prev.by_account || [])
-      .map(a => `#${a.account_id} ${a.account_name} (${a.extra_rows})`)
-      .join(", ");
+    duplicatePreviewRows = prev.duplicate_rows || [];
+    const sumBox = document.getElementById("dup-preview-summary");
+    sumBox.innerHTML = (prev.by_account || []).map(a => `
+      <span class="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+        #${a.account_id} ${escapeHtml(a.account_name)}: <b>${a.extra_rows}</b> duplicate${a.extra_rows > 1 ? 's' : ''}
+      </span>
+    `).join("");
 
-    const confirmed = await askConfirm(
-      `Remove ${prev.total_extra_rows} Exact Duplicate${prev.total_extra_rows > 1 ? 's' : ''}?`,
-      `Found ${prev.total_extra_rows} exact duplicate pending entries across: ${breakdown}. Keep 1 copy of each and delete the duplicates?`,
-      `Remove ${prev.total_extra_rows} Duplicates`
-    );
-    if (!confirmed) return;
+    const tbody = document.getElementById("dup-preview-tbody");
+    tbody.innerHTML = duplicatePreviewRows.map(r => {
+      const isPos = (parseFloat(r.transaction_amount) || 0) >= 0;
+      return `
+        <tr class="hover:bg-slate-800/40">
+          <td class="py-2 px-3 text-center">
+            <input type="checkbox" class="dup-row-cb rounded border-slate-600 bg-slate-900 text-amber-500 focus:ring-0" value="${r.transaction_id}" checked onchange="updateDupSelectedCount()">
+          </td>
+          <td class="py-2 px-3 text-slate-200 whitespace-nowrap">${r.transaction_date}</td>
+          <td class="py-2 px-3 font-sans text-white">#${r.account_id} · ${escapeHtml(r.account_name)}</td>
+          <td class="py-2 px-3 text-right font-bold ${isPos ? 'text-emerald-400' : 'text-rose-400'}">${isPos ? '+' : ''}${formatCurrency(r.transaction_amount)}</td>
+          <td class="py-2 px-3 font-sans text-slate-300">${escapeHtml(r.description || '-')}</td>
+        </tr>
+      `;
+    }).join("");
 
-    const res = await fetch("/api/transactions/deduplicate", { method: "POST" });
+    document.getElementById("dup-select-all").checked = true;
+    updateDupSelectedCount();
+    openModal("modal-duplicates-preview");
+    lucide.createIcons();
+  } catch (err) {
+    showToast(err.message || "Error scanning duplicates", "error");
+  }
+}
+
+function toggleAllDuplicateRows(checked) {
+  document.querySelectorAll(".dup-row-cb").forEach(cb => { cb.checked = checked; });
+  updateDupSelectedCount();
+}
+
+function updateDupSelectedCount() {
+  const checkedCount = document.querySelectorAll(".dup-row-cb:checked").length;
+  const el = document.getElementById("dup-selected-count");
+  if (el) el.textContent = `${checkedCount} of ${duplicatePreviewRows.length} duplicate(s) selected for removal`;
+  const btn = document.getElementById("btn-confirm-dedup");
+  if (btn) btn.disabled = checkedCount === 0;
+}
+
+async function confirmRemoveSelectedDuplicates() {
+  const ids = Array.from(document.querySelectorAll(".dup-row-cb:checked")).map(cb => parseInt(cb.value));
+  if (ids.length === 0) return;
+
+  try {
+    const res = await fetch("/api/transactions/deduplicate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ transaction_ids: ids })
+    });
     if (!res.ok) throw new Error("Failed to remove duplicates");
     const data = await res.json();
+    closeModal("modal-duplicates-preview");
     showToast(`Removed ${data.deleted_count} exact duplicate transactions!`);
     await recalculateAllBalances();
   } catch (err) {
