@@ -402,12 +402,13 @@ const VIEW_META = {
   'account-detail': { title: 'Account Ledger Detail', subtitle: 'Individual account reconciliation & running balance' },
   'recurring': { title: 'Recurring Rules', subtitle: 'Automated paychecks, bills, and subscription schedules' },
   'debt': { title: 'Debt & Liabilities Payoff', subtitle: 'Promo APR amortization, payoff timelines & minimum payment sync' },
+  'breakdown': { title: 'Monthly Expense Breakout', subtitle: 'See where monthly income goes & which expenses eat into cash flow' },
   'import': { title: 'Excel Import & Export', subtitle: 'Multi-sheet workbook ingestion & full ledger backups' }
 };
 
 function switchTab(tabName) {
   activeTab = tabName;
-  const tabs = ['forecast', 'transactions', 'accounts', 'account-detail', 'recurring', 'debt', 'import'];
+  const tabs = ['forecast', 'transactions', 'accounts', 'account-detail', 'recurring', 'debt', 'breakdown', 'import'];
   tabs.forEach(t => {
     const view = document.getElementById(`view-${t}`);
     const btn = document.getElementById(`tab-btn-${t}`);
@@ -465,6 +466,8 @@ function switchTab(tabName) {
     }
   } else if (tabName === 'debt') {
     loadDebtProfiles();
+  } else if (tabName === 'breakdown') {
+    loadMonthlyBreakdown();
   }
 
   if (tabName === 'forecast' && chartInstance) {
@@ -3516,6 +3519,7 @@ function buildCommandPaletteCatalog(query) {
     { category: "Navigation", icon: "layers", label: "Go to Chart of Accounts", hint: "Grouped & flat views", run: () => switchTab('accounts') },
     { category: "Navigation", icon: "repeat", label: "Go to Recurring Rules", hint: "Manage active schedules", run: () => switchTab('recurring') },
     { category: "Navigation", icon: "credit-card", label: "Go to Debt & Payoff", hint: "Amortization & promo APR tracker", run: () => switchTab('debt') },
+    { category: "Navigation", icon: "pie-chart", label: "Go to Monthly Expense Breakout", hint: "Income vs recurring expenses", run: () => switchTab('breakdown') },
     { category: "Actions", icon: "file-up", label: "Upload Credit Card Statement", hint: "Auto-parse balance, APR & promos", run: () => { switchTab('debt'); openDebtModal(null, true); } },
     { category: "Navigation", icon: "file-spreadsheet", label: "Go to Excel Import & Export", hint: "Upload .xlsx or .csv", run: () => switchTab('import') },
     { category: "Forecast Horizon", icon: "calendar", label: "Forecast Horizon: +30 Days", hint: "Set target date", run: () => { switchTab('forecast'); setForecastPreset('30d'); } },
@@ -4393,6 +4397,261 @@ async function confirmRemoveSelectedDuplicates() {
     showToast(err.message || "Error removing duplicates", "error");
   }
 }
+
+// --- Monthly Income & Expense Breakout ---
+let breakdownTrendMonths = 6;
+let bdCategoryChartInstance = null;
+let bdTrendChartInstance = null;
+
+function ensureBreakdownMonthInitialized() {
+  const input = document.getElementById("breakdown-month-input");
+  if (input && !input.value) {
+    const now = new Date();
+    input.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  }
+  return input ? input.value : "";
+}
+
+function shiftBreakdownMonth(delta) {
+  const cur = ensureBreakdownMonthInitialized();
+  if (!cur) return;
+  const [y, m] = cur.split("-").map(Number);
+  const d = new Date(y, (m - 1) + delta, 1);
+  document.getElementById("breakdown-month-input").value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  loadMonthlyBreakdown();
+}
+
+function setBreakdownTrendMonths(n) {
+  breakdownTrendMonths = n;
+  const b6 = document.getElementById("btn-bd-trend-6");
+  const b12 = document.getElementById("btn-bd-trend-12");
+  if (b6 && b12) {
+    if (n === 6) {
+      b6.className = "px-2.5 py-1 rounded-lg font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30";
+      b12.className = "px-2.5 py-1 rounded-lg font-medium text-slate-400 hover:text-white border border-transparent";
+    } else {
+      b12.className = "px-2.5 py-1 rounded-lg font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30";
+      b6.className = "px-2.5 py-1 rounded-lg font-medium text-slate-400 hover:text-white border border-transparent";
+    }
+  }
+  loadMonthlyBreakdown();
+}
+
+async function loadMonthlyBreakdown() {
+  const monthVal = ensureBreakdownMonthInitialized();
+  const incSettled = document.getElementById("breakdown-include-settled")?.checked ?? true;
+  const incRecurring = document.getElementById("breakdown-include-recurring")?.checked ?? true;
+
+  const params = new URLSearchParams();
+  if (monthVal) params.append("month", monthVal);
+  params.append("months_trend", String(breakdownTrendMonths));
+  params.append("include_settled", String(incSettled));
+  params.append("include_recurring", String(incRecurring));
+
+  try {
+    const res = await fetch(`/api/analytics/monthly-breakdown?${params.toString()}`);
+    if (!res.ok) throw new Error("Failed to load monthly expense breakout");
+    const data = await res.json();
+    renderMonthlyBreakdown(data);
+  } catch (err) {
+    console.error("Monthly breakdown error:", err);
+    showToast(err.message || "Error loading monthly breakout", "error");
+  }
+}
+
+function renderMonthlyBreakdown(data) {
+  const sum = data.selected_summary || {};
+  document.getElementById("bd-kpi-income").textContent = formatCurrency(sum.total_income || 0);
+  document.getElementById("bd-kpi-month-label").textContent = data.selected_label || data.selected_month || "";
+  document.getElementById("bd-kpi-expenses").textContent = formatCurrency(sum.total_expenses || 0);
+  document.getElementById("bd-kpi-consumed-pct").textContent = `${sum.pct_consumed || 0}% of income consumed`;
+  document.getElementById("bd-kpi-recurring").textContent = formatCurrency(sum.recurring_expenses || 0);
+  document.getElementById("bd-kpi-onetime").textContent = `+${formatCurrency(sum.one_time_expenses || 0)} scheduled / 1x`;
+
+  const surplus = sum.net_surplus || 0;
+  const surplusEl = document.getElementById("bd-kpi-surplus");
+  surplusEl.textContent = (surplus >= 0 ? "+" : "") + formatCurrency(surplus);
+  surplusEl.className = `text-2xl font-extrabold font-mono ${surplus >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+  document.getElementById("bd-kpi-surplus-badge").textContent = surplus >= 0 ? "Remaining free cash" : "Monthly cash shortfall";
+
+  // 1. Category Doughnut / Allocation Chart
+  const catCtx = document.getElementById("bdCategoryChart")?.getContext("2d");
+  if (catCtx) {
+    if (bdCategoryChartInstance) bdCategoryChartInstance.destroy();
+    const cats = (data.category_breakdown || []).slice(0, 7);
+    const labels = cats.map(c => `${c.category} (${c.pct_of_income}%)`);
+    const values = cats.map(c => c.amount);
+    const palette = ["#f43f5e", "#fb923c", "#facc15", "#c084fc", "#38bdf8", "#818cf8", "#94a3b8"];
+    const colors = cats.map((_, i) => palette[i % palette.length]);
+
+    if (surplus > 0) {
+      const surPct = sum.total_income > 0 ? ((surplus / sum.total_income) * 100).toFixed(1) : "0";
+      labels.push(`Free Surplus (${surPct}%)`);
+      values.push(surplus);
+      colors.push("#00f0ff");
+    }
+
+    bdCategoryChartInstance = new Chart(catCtx, {
+      type: "doughnut",
+      data: {
+        labels: labels.length ? labels : ["No Activity"],
+        datasets: [{
+          data: values.length ? values : [1],
+          backgroundColor: colors.length ? colors : ["#1e293b"],
+          borderColor: "#030612",
+          borderWidth: 2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "62%",
+        plugins: {
+          legend: {
+            position: "right",
+            labels: { color: "#cbd5e1", font: { size: 11, family: "Inter" }, boxWidth: 10, padding: 10 }
+          },
+          tooltip: {
+            backgroundColor: "rgba(4, 8, 20, 0.96)",
+            borderColor: "rgba(0, 240, 255, 0.35)",
+            borderWidth: 1,
+            callbacks: {
+              label: (ctx) => ` ${ctx.label}: ${formatCurrency(ctx.raw)}`
+            }
+          }
+        }
+      }
+    });
+  }
+
+  // 2. Multi-Month Income vs Expenses Trend Chart
+  const trendCtx = document.getElementById("bdTrendChart")?.getContext("2d");
+  if (trendCtx) {
+    if (bdTrendChartInstance) bdTrendChartInstance.destroy();
+    const trend = data.monthly_trend || [];
+    bdTrendChartInstance = new Chart(trendCtx, {
+      type: "bar",
+      data: {
+        labels: trend.map(m => m.label),
+        datasets: [
+          {
+            label: "Monthly Income",
+            data: trend.map(m => m.income),
+            backgroundColor: "rgba(0, 240, 255, 0.65)",
+            borderColor: "#00f0ff",
+            borderWidth: 1,
+            borderRadius: 6
+          },
+          {
+            label: "Recurring Expenses",
+            data: trend.map(m => m.recurring_expenses),
+            backgroundColor: "rgba(192, 132, 252, 0.72)",
+            borderColor: "#c084fc",
+            borderWidth: 1,
+            borderRadius: 6,
+            stack: "outflows"
+          },
+          {
+            label: "Scheduled / 1x Expenses",
+            data: trend.map(m => m.one_time_expenses),
+            backgroundColor: "rgba(244, 63, 94, 0.72)",
+            borderColor: "#f43f5e",
+            borderWidth: 1,
+            borderRadius: 6,
+            stack: "outflows"
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        onClick: (_, elements) => {
+          if (elements && elements.length > 0) {
+            const idx = elements[0].index;
+            const targetMonth = trend[idx]?.month;
+            if (targetMonth) {
+              document.getElementById("breakdown-month-input").value = targetMonth;
+              loadMonthlyBreakdown();
+            }
+          }
+        },
+        plugins: {
+          legend: {
+            labels: { color: "#cbd5e1", font: { size: 11, family: "Inter" }, boxWidth: 10 }
+          },
+          tooltip: {
+            backgroundColor: "rgba(4, 8, 20, 0.96)",
+            borderColor: "rgba(0, 240, 255, 0.35)",
+            borderWidth: 1,
+            callbacks: {
+              label: (ctx) => ` ${ctx.dataset.label}: ${formatCurrency(ctx.raw)}`,
+              afterBody: (items) => {
+                const idx = items[0]?.dataIndex;
+                const m = trend[idx];
+                if (!m) return [];
+                return [`Net Surplus: ${formatCurrency(m.net_surplus)} (${m.pct_consumed}% consumed)`];
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: { color: "rgba(51, 65, 85, 0.25)" },
+            ticks: { color: "#94a3b8", font: { size: 11 } }
+          },
+          y: {
+            grid: { color: "rgba(51, 65, 85, 0.25)" },
+            ticks: { color: "#94a3b8", callback: (v) => `$${Number(v).toLocaleString()}` }
+          }
+        }
+      }
+    });
+  }
+
+  // 3. Ranked Top Income Eaters Table
+  const tbody = document.getElementById("bd-accounts-tbody");
+  const accs = data.account_breakdown || [];
+  document.getElementById("bd-table-subtitle").textContent = `${accs.length} expense/payment accounts in ${data.selected_label || data.selected_month}`;
+
+  if (accs.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-500">No outflows found for this month.</td></tr>`;
+  } else {
+    tbody.innerHTML = accs.map(a => {
+      const pct = Math.min(100, Math.max(0, parseFloat(a.pct_of_income) || 0));
+      const kindBadge = a.flow_kind === "Recurring"
+        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Recurring</span>`
+        : a.flow_kind === "Mixed"
+          ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30">Mixed</span>`
+          : `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">Scheduled / 1x</span>`;
+      return `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="py-2.5 px-4">
+            <button type="button" onclick="openAccountDetail(${a.account_id})" class="font-semibold text-white hover:text-emerald-300 transition text-left">
+              #${a.account_id} · ${escapeHtml(a.account_name)}
+            </button>
+            <div class="text-[10px] text-slate-400">${a.count} payment${a.count > 1 ? 's' : ''}</div>
+          </td>
+          <td class="py-2.5 px-4">
+            <span class="px-2 py-0.5 rounded text-[11px] font-medium ${getCategoryBadgeStyle(a.account_type)}">${escapeHtml(a.account_type)}</span>
+          </td>
+          <td class="py-2.5 px-4">${kindBadge}</td>
+          <td class="py-2.5 px-4 text-right font-mono font-bold text-rose-400">-${formatCurrency(a.amount)}</td>
+          <td class="py-2.5 px-4">
+            <div class="flex items-center space-x-2">
+              <div class="flex-1 h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                <div class="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400" style="width: ${pct}%"></div>
+              </div>
+              <span class="font-mono text-[11px] font-semibold text-slate-200 w-12 text-right">${a.pct_of_income}%</span>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  lucide.createIcons();
+}
+
 
 
 

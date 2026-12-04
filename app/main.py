@@ -61,7 +61,7 @@ from app.auth import (
     build_google_authorize_url,
     exchange_google_code_for_profile,
 )
-from app.cash_engine import calculate_cash_projection, get_cash_on_hand_at_date
+from app.cash_engine import calculate_cash_projection, get_cash_on_hand_at_date, calculate_monthly_expense_breakdown
 from app.models import (
     AccountCreate,
     AccountUpdate,
@@ -895,6 +895,22 @@ def api_cash_at_date(
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/api/analytics/monthly-breakdown")
+def api_monthly_expense_breakdown(
+    month: Optional[str] = Query(None),
+    months_trend: int = Query(6),
+    include_settled: bool = Query(True),
+    include_recurring: bool = Query(True),
+    include_hidden: bool = Query(False),
+):
+    return calculate_monthly_expense_breakdown(
+        month_str=month,
+        months_trend=months_trend,
+        include_settled=include_settled,
+        include_recurring=include_recurring,
+        include_hidden=include_hidden,
+    )
 
 # --- Settings ---
 

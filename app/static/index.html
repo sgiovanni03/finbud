@@ -339,6 +339,13 @@
           <span id="nav-badge-debt" class="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-slate-900 text-slate-400 border border-slate-800">0</span>
         </button>
 
+        <button onclick="switchTab('breakdown')" id="tab-btn-breakdown" class="tab-btn w-full px-3 py-2.5 rounded-xl text-xs font-medium border border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-900/60 flex items-center justify-between transition group">
+          <span class="flex items-center space-x-2.5">
+            <i data-lucide="pie-chart" class="w-4 h-4"></i>
+            <span>Monthly Breakout</span>
+          </span>
+        </button>
+
         <button onclick="switchTab('import')" id="tab-btn-import" class="tab-btn w-full px-3 py-2.5 rounded-xl text-xs font-medium border border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-900/60 flex items-center justify-between transition group">
           <span class="flex items-center space-x-2.5">
             <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
@@ -1669,6 +1676,132 @@
         </div>
       </section>
 
+      <!-- ==================== 7. MONTHLY INCOME & EXPENSE BREAKOUT VIEW ==================== -->
+      <section id="view-breakdown" class="hidden space-y-6 view-animate">
+        <!-- Controls Bar -->
+        <div class="glass-card rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="flex items-center space-x-1 bg-slate-950/90 border border-slate-800 rounded-xl p-1">
+              <button type="button" onclick="shiftBreakdownMonth(-1)" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white text-xs transition" title="Previous Month">◀</button>
+              <input type="month" id="breakdown-month-input" onchange="loadMonthlyBreakdown()" class="bg-transparent text-white font-mono text-xs px-2 py-1 focus:outline-none">
+              <button type="button" onclick="shiftBreakdownMonth(1)" class="px-2.5 py-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white text-xs transition" title="Next Month">▶</button>
+            </div>
+
+            <div class="flex items-center space-x-1 bg-slate-950/90 border border-slate-800 rounded-xl p-1 text-xs">
+              <button type="button" onclick="setBreakdownTrendMonths(6)" id="btn-bd-trend-6" class="px-2.5 py-1 rounded-lg font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">6M Trend</button>
+              <button type="button" onclick="setBreakdownTrendMonths(12)" id="btn-bd-trend-12" class="px-2.5 py-1 rounded-lg font-medium text-slate-400 hover:text-white border border-transparent">12M Trend</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="flex items-center space-x-2 text-slate-300 cursor-pointer select-none bg-slate-950/90 px-3 py-2 rounded-xl border border-slate-800">
+              <input type="checkbox" id="breakdown-include-settled" checked onchange="loadMonthlyBreakdown()" class="rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0">
+              <span>Include Paid / Received</span>
+            </label>
+            <label class="flex items-center space-x-2 text-slate-300 cursor-pointer select-none bg-slate-950/90 px-3 py-2 rounded-xl border border-slate-800">
+              <input type="checkbox" id="breakdown-include-recurring" checked onchange="loadMonthlyBreakdown()" class="rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0">
+              <span>Include Recurring</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 4 Monthly Allocation KPI Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Monthly Income</span>
+              <i data-lucide="arrow-down-left" class="w-4 h-4 text-emerald-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="bd-kpi-income" class="text-2xl font-extrabold font-mono text-emerald-400">$0.00</div>
+            </div>
+            <span id="bd-kpi-month-label" class="text-[11px] text-slate-400">--</span>
+          </div>
+
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Eating Into Income</span>
+              <i data-lucide="flame" class="w-4 h-4 text-rose-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="bd-kpi-expenses" class="text-2xl font-extrabold font-mono text-rose-400">$0.00</div>
+            </div>
+            <span id="bd-kpi-consumed-pct" class="text-[11px] font-mono text-amber-300">0% of income consumed</span>
+          </div>
+
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Recurring Commitments</span>
+              <i data-lucide="repeat" class="w-4 h-4 text-cyan-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="bd-kpi-recurring" class="text-2xl font-extrabold font-mono text-cyan-300">$0.00</div>
+            </div>
+            <span id="bd-kpi-onetime" class="text-[11px] text-slate-400">+$0.00 scheduled / 1x</span>
+          </div>
+
+          <div class="bento-kpi rounded-2xl p-4 flex flex-col justify-between">
+            <div class="flex items-center justify-between text-slate-400">
+              <span class="text-[11px] uppercase tracking-wider font-semibold">Monthly Free Surplus</span>
+              <i data-lucide="piggy-bank" class="w-4 h-4 text-emerald-400"></i>
+            </div>
+            <div class="my-2">
+              <div id="bd-kpi-surplus" class="text-2xl font-extrabold font-mono text-white">$0.00</div>
+            </div>
+            <span id="bd-kpi-surplus-badge" class="text-[11px] text-slate-400">Income minus outflows</span>
+          </div>
+        </div>
+
+        <!-- Visual Charts Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <!-- Left: Where Income Goes (Horizontal Category Allocation) -->
+          <div class="lg:col-span-5 glass-card rounded-2xl p-5 space-y-3">
+            <div>
+              <h3 class="text-sm font-bold text-white">Where Monthly Income Goes</h3>
+              <p class="text-[11px] text-slate-400">Outflow categories vs. remaining surplus</p>
+            </div>
+            <div class="h-64 relative">
+              <canvas id="bdCategoryChart"></canvas>
+            </div>
+          </div>
+
+          <!-- Right: Month-to-Month Trend -->
+          <div class="lg:col-span-7 glass-card rounded-2xl p-5 space-y-3">
+            <div>
+              <h3 class="text-sm font-bold text-white">Month-to-Month Income vs. Expenses</h3>
+              <p class="text-[11px] text-slate-400">Click any month bar to inspect its detailed expense breakout</p>
+            </div>
+            <div class="h-64 relative">
+              <canvas id="bdTrendChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ranked Top Income Eaters Table -->
+        <div class="glass-card rounded-2xl overflow-hidden">
+          <div class="p-4 sm:px-6 border-b border-slate-800/80 flex items-center justify-between">
+            <div>
+              <h3 class="text-base font-bold text-white">Top Income Eaters (Ranked by % of Monthly Income)</h3>
+              <p id="bd-table-subtitle" class="text-xs text-slate-400">Accounts &amp; payments consuming this month's cash inflow</p>
+            </div>
+          </div>
+          <div class="overflow-x-auto custom-scrollbar">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-950/90 text-slate-400 uppercase tracking-wider border-b border-slate-800">
+                <tr>
+                  <th class="py-3 px-4">Account / Payment</th>
+                  <th class="py-3 px-4">Category</th>
+                  <th class="py-3 px-4">Type</th>
+                  <th class="py-3 px-4 text-right">Monthly Outflow</th>
+                  <th class="py-3 px-4 w-56">% of Monthly Income</th>
+                </tr>
+              </thead>
+              <tbody id="bd-accounts-tbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -1790,6 +1923,10 @@
         <button onclick="closeMobileDrawer(); openAiAssistant()" class="col-span-2 flex items-center justify-center space-x-2 p-3 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-500/40 text-emerald-300 font-bold transition">
           <i data-lucide="sparkles" class="w-4 h-4 text-emerald-400 shrink-0"></i>
           <span>Ask FinBud AI Assistant</span>
+        </button>
+        <button onclick="closeMobileDrawer(); switchTab('breakdown')" class="col-span-2 flex items-center justify-center space-x-2 p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-300 font-semibold transition">
+          <i data-lucide="pie-chart" class="w-4 h-4 text-cyan-400 shrink-0"></i>
+          <span>Monthly Expense Breakout</span>
         </button>
         <button onclick="closeMobileDrawer(); openAddAccountModalFromContext('accounts')" class="flex items-center space-x-2 p-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 font-semibold transition">
           <i data-lucide="folder-plus" class="w-4 h-4 text-emerald-400 shrink-0"></i>
@@ -2447,6 +2584,6 @@
   </div>
 
   <!-- Scripts -->
-  <script src="/static/js/app.js?v=20261203_dedup2"></script>
+  <script src="/static/js/app.js?v=20261203_breakdown1"></script>
 </body>
 </html>
