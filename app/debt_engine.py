@@ -108,6 +108,7 @@ def compute_amortization_schedule(
             "post_promo_min_payment_peak": min_pay,
             "promo_payoff_monthly_payment": min_pay,
             "promo_payoff_end_date": None,
+            "payment_phases": [],
             "schedule": [],
         }
 
@@ -148,10 +149,12 @@ def compute_amortization_schedule(
             "post_promo_min_payment_peak": min_pay,
             "promo_payoff_monthly_payment": min_pay,
             "promo_payoff_end_date": None,
+            "payment_phases": [],
             "schedule": [],
         }
 
     schedule: List[Dict[str, Any]] = []
+    payment_phases: List[Dict[str, Any]] = []
     total_interest_paid = 0.0
     total_amount_paid = 0.0
     never_pays_off = False
@@ -301,6 +304,33 @@ def compute_amortization_schedule(
             "notes": "; ".join(notes),
         })
 
+        # Track contiguous recurring payment phases
+        phase_kind = "promo_ontime" if (pay_promo_on_time and active_promo_slice > 0) else ("post_promo" if any_promo_expired else "standard")
+        if not payment_phases:
+            payment_phases.append({
+                "amount": round(effective_budget, 2),
+                "start_date": pay_date_str,
+                "end_date": pay_date_str,
+                "months": 1,
+                "kind": phase_kind,
+            })
+        else:
+            last_ph = payment_phases[-1]
+            same_kind = (last_ph["kind"] == phase_kind)
+            # Keep auto_issuer post-promo drift in one phase using peak/initial amount; split on >$1.00 jumps
+            within_tol = abs(effective_budget - last_ph["amount"]) <= 1.00 or (phase_kind == "post_promo" and post_mode == "auto_issuer" and same_kind)
+            if same_kind and within_tol:
+                last_ph["end_date"] = pay_date_str
+                last_ph["months"] += 1
+            else:
+                payment_phases.append({
+                    "amount": round(effective_budget, 2),
+                    "start_date": pay_date_str,
+                    "end_date": pay_date_str,
+                    "months": 1,
+                    "kind": phase_kind,
+                })
+
         if ending_total <= 0.009:
             payoff_date_str = pay_date_str
             break
@@ -318,6 +348,7 @@ def compute_amortization_schedule(
         "post_promo_min_payment_peak": round(post_promo_min_peak, 2),
         "promo_payoff_monthly_payment": round(promo_payoff_monthly_payment, 2),
         "promo_payoff_end_date": promo_payoff_end_date,
+        "payment_phases": payment_phases,
         "schedule": schedule,
     }
 

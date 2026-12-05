@@ -249,6 +249,7 @@ def init_db():
             promo_tranches_json TEXT DEFAULT '[]',
             recurring_rule_id INTEGER,
             post_promo_recurring_rule_id INTEGER,
+            linked_recurring_rule_ids_json TEXT DEFAULT '[]',
             post_promo_min_mode TEXT DEFAULT 'auto_issuer',
             post_promo_minimum_payment REAL DEFAULT 0.0,
             pay_promo_on_time INTEGER DEFAULT 0,
@@ -271,6 +272,8 @@ def init_db():
         cur.execute("ALTER TABLE debt_profiles ADD COLUMN post_promo_minimum_payment REAL DEFAULT 0.0;")
     if "pay_promo_on_time" not in dp_cols:
         cur.execute("ALTER TABLE debt_profiles ADD COLUMN pay_promo_on_time INTEGER DEFAULT 0;")
+    if "linked_recurring_rule_ids_json" not in dp_cols:
+        cur.execute("ALTER TABLE debt_profiles ADD COLUMN linked_recurring_rule_ids_json TEXT DEFAULT '[]';")
 
     # 5. Ensure fast lookup indexes for transactions and recurring rules
     cur.execute("CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(transaction_date);")
@@ -1190,11 +1193,18 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
     acc_name = acc_row["account_name"]
 
     existing = cur.execute(
-        "SELECT id, recurring_rule_id, post_promo_recurring_rule_id FROM debt_profiles WHERE account_id = ?",
+        "SELECT id, recurring_rule_id, post_promo_recurring_rule_id, linked_recurring_rule_ids_json FROM debt_profiles WHERE account_id = ?",
         (account_id,),
     ).fetchone()
-    linked_rule_id = existing["recurring_rule_id"] if existing else None
-    post_linked_rule_id = existing["post_promo_recurring_rule_id"] if existing else None
+    old_rule_ids: List[int] = []
+    if existing:
+        try:
+            old_rule_ids = [int(x) for x in (_json.loads(existing["linked_recurring_rule_ids_json"] or "[]")) if x]
+        except Exception:
+            old_rule_ids = []
+        for legacy_id in (existing["recurring_rule_id"], existing["post_promo_recurring_rule_id"]):
+            if legacy_id and int(legacy_id) not in old_rule_ids:
+                old_rule_ids.append(int(legacy_id))
     promo_json = _json.dumps(promo_tranches)
     now_iso = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -1244,100 +1254,91 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
     conn.commit()
     conn.close()
 
-    # Sync monthly recurring schedule(s) until payoff_date
-    rule_desc = f"Min Payment · {lender_name or acc_name}"
-    use_on_time_split = bool(pay_promo_on_time and promo_payoff_end and promo_payoff_pmt > minimum_payment)
-
-    if use_on_time_split:
-        phase1_amount = -abs(round(promo_payoff_pmt + extra_payment, 2))
-        has_phase2 = bool(payoff_date and payoff_date > promo_payoff_end)
-        phase1_end = promo_payoff_end if has_phase2 else payoff_date
-        phase2_start = None
-        if has_phase2:
-            # Next day after promo_payoff_end so next monthly cycle picks up
-            p1_d = datetime.strptime(promo_payoff_end, "%Y-%m-%d").date()
-            phase2_start = (p1_d + timedelta(days=1)).strftime("%Y-%m-%d")
-        phase2_amount = -abs(round(minimum_payment + extra_payment, 2))
-        phase1_desc = f"Promo Payoff · {lender_name or acc_name}"
-        phase2_desc = f"{rule_desc} (Remaining Balance)"
-    else:
-        has_phase2 = bool(transition_date and post_promo_peak > minimum_payment)
-        phase1_amount = -abs(round(minimum_payment + extra_payment, 2))
-        phase2_amount = -abs(round(post_promo_peak + extra_payment, 2))
-        if has_phase2:
-            trans_d = datetime.strptime(transition_date, "%Y-%m-%d").date()
-            phase1_end = (trans_d - timedelta(days=1)).strftime("%Y-%m-%d")
-            phase2_start = transition_date
-        else:
-            phase1_end = payoff_date
-            phase2_start = None
-        phase1_desc = rule_desc
-        phase2_desc = f"{rule_desc} (Post-Promo)"
-
-    if auto_create_recurring and phase1_amount < 0:
-        rule_payload = {
-            "account_id": account_id,
-            "amount": phase1_amount,
-            "description": phase1_desc,
-            "frequency": "monthly",
+    # Sync monthly recurring schedule(s) directly from amortization payment_phases
+    base_label = lender_name or acc_name
+    phases = [ph for ph in (amort.get("payment_phases") or []) if float(ph.get("amount") or 0.0) > 0]
+    if not phases and (minimum_payment + extra_payment) > 0:
+        phases = [{
+            "amount": round(minimum_payment + extra_payment, 2),
             "start_date": start_date,
-            "end_date": phase1_end,
-            "day_of_month": payment_day,
-            "active": True,
-        }
-        if linked_rule_id and get_recurring_rule_by_id(linked_rule_id):
-            update_recurring_rule(linked_rule_id, rule_payload)
-        else:
-            created_rule = create_recurring_rule(rule_payload)
-            linked_rule_id = created_rule["id"]
-            c2 = get_db()
-            c2.execute("UPDATE debt_profiles SET recurring_rule_id = ? WHERE id = ?", (linked_rule_id, profile_id))
-            c2.commit()
-            c2.close()
+            "end_date": payoff_date,
+            "months": months_to_payoff,
+            "kind": "standard",
+        }]
 
-        if has_phase2 and phase2_start and phase2_amount < 0:
-            phase2_payload = {
+    new_rule_ids: List[int] = []
+    if auto_create_recurring and phases:
+        for idx, ph in enumerate(phases):
+            ph_amt = -abs(round(float(ph["amount"]), 2))
+            if ph_amt >= 0:
+                continue
+            kind = ph.get("kind", "standard")
+            if kind == "promo_ontime":
+                ph_desc = f"Promo Payoff · {base_label}" + (f" (Phase {idx + 1})" if len(phases) > 1 else "")
+            elif kind == "post_promo":
+                ph_desc = f"Min Payment · {base_label} (Post-Promo)"
+            else:
+                ph_desc = f"Min Payment · {base_label}" + (" (Remaining)" if idx > 0 else "")
+
+            rule_payload = {
                 "account_id": account_id,
-                "amount": phase2_amount,
-                "description": phase2_desc,
+                "amount": ph_amt,
+                "description": ph_desc,
                 "frequency": "monthly",
-                "start_date": phase2_start,
-                "end_date": payoff_date,
+                "start_date": ph["start_date"],
+                "end_date": ph["end_date"],
                 "day_of_month": payment_day,
                 "active": True,
             }
-            if post_linked_rule_id and get_recurring_rule_by_id(post_linked_rule_id):
-                update_recurring_rule(post_linked_rule_id, phase2_payload)
+            reuse_id = old_rule_ids[idx] if idx < len(old_rule_ids) else None
+            if reuse_id and get_recurring_rule_by_id(reuse_id):
+                update_recurring_rule(reuse_id, rule_payload)
+                new_rule_ids.append(reuse_id)
             else:
-                created_p2 = create_recurring_rule(phase2_payload)
-                post_linked_rule_id = created_p2["id"]
-                c3 = get_db()
-                c3.execute("UPDATE debt_profiles SET post_promo_recurring_rule_id = ? WHERE id = ?", (post_linked_rule_id, profile_id))
-                c3.commit()
-                c3.close()
-        elif post_linked_rule_id and get_recurring_rule_by_id(post_linked_rule_id):
-            delete_recurring_rule(post_linked_rule_id)
-            c3 = get_db()
-            c3.execute("UPDATE debt_profiles SET post_promo_recurring_rule_id = NULL WHERE id = ?", (profile_id,))
-            c3.commit()
-            c3.close()
+                created_rule = create_recurring_rule(rule_payload)
+                new_rule_ids.append(int(created_rule["id"]))
+
+        # Remove any extra obsolete rules from previous saves
+        for obsolete_id in old_rule_ids[len(phases):]:
+            if obsolete_id not in new_rule_ids and get_recurring_rule_by_id(obsolete_id):
+                delete_recurring_rule(obsolete_id)
+
+        first_id = new_rule_ids[0] if len(new_rule_ids) >= 1 else None
+        second_id = new_rule_ids[1] if len(new_rule_ids) >= 2 else None
+        c2 = get_db()
+        c2.execute(
+            "UPDATE debt_profiles SET recurring_rule_id = ?, post_promo_recurring_rule_id = ?, linked_recurring_rule_ids_json = ? WHERE id = ?",
+            (first_id, second_id, _json.dumps(new_rule_ids), profile_id),
+        )
+        c2.commit()
+        c2.close()
     elif not auto_create_recurring:
-        if linked_rule_id and get_recurring_rule_by_id(linked_rule_id):
-            update_recurring_rule(linked_rule_id, {"active": False})
-        if post_linked_rule_id and get_recurring_rule_by_id(post_linked_rule_id):
-            update_recurring_rule(post_linked_rule_id, {"active": False})
+        for old_id in old_rule_ids:
+            if get_recurring_rule_by_id(old_id):
+                update_recurring_rule(old_id, {"active": False})
 
     return get_debt_profile_by_id(profile_id)
 
 
 def delete_debt_profile(profile_id: int, delete_recurring: bool = False) -> bool:
+    import json as _json
     conn = get_db()
-    row = conn.execute("SELECT recurring_rule_id, post_promo_recurring_rule_id FROM debt_profiles WHERE id = ?", (profile_id,)).fetchone()
+    row = conn.execute(
+        "SELECT recurring_rule_id, post_promo_recurring_rule_id, linked_recurring_rule_ids_json FROM debt_profiles WHERE id = ?",
+        (profile_id,),
+    ).fetchone()
     if not row:
         conn.close()
         return False
-    rule_id = row["recurring_rule_id"]
-    post_rule_id = row["post_promo_recurring_rule_id"]
+    all_rule_ids: List[int] = []
+    try:
+        all_rule_ids = [int(x) for x in (_json.loads(row["linked_recurring_rule_ids_json"] or "[]")) if x]
+    except Exception:
+        all_rule_ids = []
+    for legacy_id in (row["recurring_rule_id"], row["post_promo_recurring_rule_id"]):
+        if legacy_id and int(legacy_id) not in all_rule_ids:
+            all_rule_ids.append(int(legacy_id))
+
     cur = conn.cursor()
     cur.execute("DELETE FROM debt_profiles WHERE id = ?", (profile_id,))
     conn.commit()
@@ -1345,10 +1346,8 @@ def delete_debt_profile(profile_id: int, delete_recurring: bool = False) -> bool
     conn.close()
 
     if delete_recurring:
-        if rule_id:
-            delete_recurring_rule(rule_id)
-        if post_rule_id:
-            delete_recurring_rule(post_rule_id)
+        for rid in all_rule_ids:
+            delete_recurring_rule(rid)
     return affected > 0
 
 

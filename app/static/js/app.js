@@ -3997,8 +3997,7 @@ function updatePromoOnTimePreview() {
     return;
   }
   const [sy, sm, sd] = startDateStr.split("-").map(Number);
-  let totalTargetPmt = 0;
-  let details = [];
+  const tranches = [];
 
   document.querySelectorAll("#debt-promo-tranches-list .debt-promo-row").forEach(row => {
     const bal = parseFloat(row.querySelector(".promo-balance")?.value) || 0;
@@ -4018,14 +4017,23 @@ function updatePromoOnTimePreview() {
       const pmt = rm <= 0
         ? Math.ceil((bal / cycles) * 100) / 100
         : Math.ceil((bal * rm / (1 - Math.pow(1 + rm, -cycles))) * 100) / 100;
-      totalTargetPmt += pmt;
-      details.push(`${label}: ${formatCurrency(pmt)}/mo × ${cycles} mo`);
+      tranches.push({ label, cycles, pmt });
     }
   });
 
-  if (totalTargetPmt > 0) {
+  if (tranches.length > 0) {
+    // Build step-down phases across distinct cycle lengths
+    const boundaries = Array.from(new Set(tranches.map(t => t.cycles))).sort((a, b) => a - b);
+    const phases = [];
+    let prevM = 0;
+    boundaries.forEach((endM, idx) => {
+      const moCount = endM - prevM;
+      const activeSum = tranches.filter(t => t.cycles >= endM).reduce((s, t) => s + t.pmt, 0);
+      phases.push(`Phase ${idx + 1} (${moCount} mo): ${formatCurrency(activeSum)}/mo`);
+      prevM = endM;
+    });
     hint.classList.remove("hidden");
-    hint.textContent = `On-time promo target: ${formatCurrency(totalTargetPmt)}/mo (${details.join(" · ")})`;
+    hint.textContent = `On-time promo schedule: ${phases.join(" → ")}`;
   } else {
     hint.classList.remove("hidden");
     hint.textContent = "Add a promo balance with an Expiration Date above to calculate the on-time payoff amount.";
