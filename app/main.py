@@ -1164,6 +1164,36 @@ def api_upsert_debt_profile(req: DebtProfileUpsertRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/api/debt/profiles/{profile_id}/mode")
+def api_switch_debt_payoff_mode(profile_id: int, pay_promo_on_time: bool = Query(...)):
+    profile = get_debt_profile_by_id(profile_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Debt profile not found")
+    payload = {
+        "account_id": profile["account_id"],
+        "lender_name": profile.get("lender_name") or "",
+        "total_balance": profile["total_balance"],
+        "standard_apr": profile.get("standard_apr") or 0.0,
+        "minimum_payment": profile["minimum_payment"],
+        "extra_payment": profile.get("extra_payment") or 0.0,
+        "start_date": profile["start_date"],
+        "payment_day": profile.get("payment_day"),
+        "allocation_strategy": profile.get("allocation_strategy") or "highest_apr_first",
+        "promo_tranches": profile.get("promo_tranches") or [],
+        "post_promo_min_mode": profile.get("post_promo_min_mode") or "auto_issuer",
+        "post_promo_minimum_payment": float(profile.get("post_promo_minimum_payment") or 0.0),
+        "pay_promo_on_time": bool(pay_promo_on_time),
+        "auto_create_recurring": bool(profile.get("auto_create_recurring", True)),
+        "notes": profile.get("notes") or "",
+    }
+    try:
+        return upsert_debt_profile(payload)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.delete("/api/debt/profiles/{profile_id}")
 def api_delete_debt_profile(profile_id: int, delete_recurring: bool = Query(False)):
     ok = delete_debt_profile(profile_id, delete_recurring=delete_recurring)

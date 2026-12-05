@@ -1268,6 +1268,12 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
 
     new_rule_ids: List[int] = []
     if auto_create_recurring and phases:
+        # Delete all old linked recurring rules and their materialized transactions first
+        # so switching between promo payoff and minimum payment never leaves stale dates/amounts.
+        for old_id in old_rule_ids:
+            if get_recurring_rule_by_id(old_id):
+                delete_recurring_rule(old_id)
+
         for idx, ph in enumerate(phases):
             ph_amt = -abs(round(float(ph["amount"]), 2))
             if ph_amt >= 0:
@@ -1290,18 +1296,8 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
                 "day_of_month": payment_day,
                 "active": True,
             }
-            reuse_id = old_rule_ids[idx] if idx < len(old_rule_ids) else None
-            if reuse_id and get_recurring_rule_by_id(reuse_id):
-                update_recurring_rule(reuse_id, rule_payload)
-                new_rule_ids.append(reuse_id)
-            else:
-                created_rule = create_recurring_rule(rule_payload)
-                new_rule_ids.append(int(created_rule["id"]))
-
-        # Remove any extra obsolete rules from previous saves
-        for obsolete_id in old_rule_ids[len(phases):]:
-            if obsolete_id not in new_rule_ids and get_recurring_rule_by_id(obsolete_id):
-                delete_recurring_rule(obsolete_id)
+            created_rule = create_recurring_rule(rule_payload)
+            new_rule_ids.append(int(created_rule["id"]))
 
         first_id = new_rule_ids[0] if len(new_rule_ids) >= 1 else None
         second_id = new_rule_ids[1] if len(new_rule_ids) >= 2 else None
@@ -1315,7 +1311,14 @@ def upsert_debt_profile(data: Dict[str, Any]) -> Dict[str, Any]:
     elif not auto_create_recurring:
         for old_id in old_rule_ids:
             if get_recurring_rule_by_id(old_id):
-                update_recurring_rule(old_id, {"active": False})
+                delete_recurring_rule(old_id)
+        c2 = get_db()
+        c2.execute(
+            "UPDATE debt_profiles SET recurring_rule_id = NULL, post_promo_recurring_rule_id = NULL, linked_recurring_rule_ids_json = '[]' WHERE id = ?",
+            (profile_id,),
+        )
+        c2.commit()
+        c2.close()
 
     return get_debt_profile_by_id(profile_id)
 

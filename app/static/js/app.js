@@ -3859,6 +3859,18 @@ function renderDebtView() {
         ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">Promo On-Time Plan</span>`
         : ``;
 
+      const hasPromos = Array.isArray(p.promo_tranches) && p.promo_tranches.length > 0;
+      const modeSwitchHtml = hasPromos
+        ? `<div class="inline-flex items-center p-0.5 rounded-xl bg-slate-950/90 border border-slate-800" title="Switch payoff strategy and auto-replace linked recurring payments">
+            <button type="button" onclick="switchDebtPayoffMode(${p.id}, true)" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${p.pay_promo_on_time ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 hover:text-slate-200'}">
+              Pay Promos On Time
+            </button>
+            <button type="button" onclick="switchDebtPayoffMode(${p.id}, false)" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${!p.pay_promo_on_time ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'text-slate-400 hover:text-slate-200'}">
+              Minimum Only
+            </button>
+          </div>`
+        : ``;
+
       return `
         <div class="glass-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div class="space-y-2 min-w-0">
@@ -3884,6 +3896,7 @@ function renderDebtView() {
           </div>
 
           <div class="flex flex-wrap items-center gap-2 shrink-0">
+            ${modeSwitchHtml}
             <button type="button" onclick="openDebtScheduleModal(${p.id})" class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center space-x-1.5 transition">
               <i data-lucide="table-2" class="w-3.5 h-3.5"></i>
               <span>Amortization</span>
@@ -3921,6 +3934,26 @@ function renderDebtView() {
   }
 
   lucide.createIcons();
+}
+
+async function switchDebtPayoffMode(profileId, payOnTime) {
+  const existing = (debtProfiles || []).find(p => p.id === profileId);
+  if (existing && Boolean(existing.pay_promo_on_time) === Boolean(payOnTime)) return;
+  try {
+    const res = await fetch(`/api/debt/profiles/${profileId}/mode?pay_promo_on_time=${payOnTime ? 'true' : 'false'}`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Failed to switch payoff strategy");
+    }
+    const modeLabel = payOnTime ? "Pay Promos On Time" : "Minimum Payment Only";
+    showToast(`Switched to ${modeLabel} — recalculated & replaced recurring schedule(s)`, "success");
+    await Promise.all([loadDebtProfiles(), loadRecurring()]);
+    await recalculateAllBalances();
+  } catch (err) {
+    showToast(err.message || "Error switching payoff strategy", "error");
+  }
 }
 
 function populateDebtAccountDropdown(selectedId = null) {
